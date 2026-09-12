@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import type { ScanReport } from "../types";
+import type { FolderEntry, ScanReport } from "../types";
 import { fmtBytes, getLastReport } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
 import { TableShell } from "../components/TableShell";
+import { DetailsModal } from "../components/DetailsModal";
 import { folderColumns, pathContextMenu } from "../lib/columns";
 
 type Tab = "green" | "ignored" | "planned";
@@ -13,9 +14,11 @@ export function SafeCleanup() {
   const { settings } = useSettings();
   const [report, setReport] = useState<ScanReport | null>(null);
   const [tab, setTab] = useState<Tab>("green");
+  const [detail, setDetail] = useState<FolderEntry | null>(null);
 
+  const load = () => getLastReport().then(setReport);
   useEffect(() => {
-    getLastReport().then(setReport);
+    load();
   }, []);
 
   const folders = report?.folders ?? [];
@@ -64,7 +67,11 @@ export function SafeCleanup() {
         rows={rows}
         rowKey={(r) => r.path}
         tooltips={settings.tooltips}
-        contextMenu={pathContextMenu(t, cols, { placeholders: true })}
+        contextMenu={pathContextMenu(t, cols, {
+          placeholders: true,
+          info: setDetail,
+        })}
+        onRowDblClick={setDetail}
         emptyText={
           tab === "planned" ? t("cleanup.planned") : t("cleanup.empty")
         }
@@ -75,6 +82,11 @@ export function SafeCleanup() {
             {t("cleanup.actionDisabled")}
           </button>
         }
+      />
+      <DetailsModal
+        entry={detail}
+        onClose={() => setDetail(null)}
+        onChanged={load}
       />
     </>
   );

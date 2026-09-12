@@ -174,6 +174,23 @@ export async function setUserLabel(path: string, label: string): Promise<void> {
   if (isTauri) return invoke("set_user_label", { path, label });
 }
 
+export async function setFolderOverride(
+  path: string,
+  owner: string,
+  category: string,
+  note: string,
+): Promise<void> {
+  if (isTauri) {
+    return invoke("set_folder_override", { path, owner, category, note });
+  }
+  lsSet("override." + path.toLowerCase(), JSON.stringify({ owner, category, note }));
+}
+
+export async function removeFolderOverride(path: string): Promise<void> {
+  if (isTauri) return invoke("remove_folder_override", { path });
+  window.localStorage.removeItem(LS_PREFIX + "override." + path.toLowerCase());
+}
+
 // ---------- helpers ----------
 
 export function fmtBytes(b: number): string {
@@ -210,4 +227,43 @@ export function parentOf(path: string): string {
   const trimmed = path.replace(/[\\/]+$/, "");
   const idx = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
   return idx > 0 ? trimmed.slice(0, idx) : "";
+}
+
+/** Well-known container folder basenames (case-insensitive). */
+const STRUCTURAL_BASES = new Set([
+  "appdata",
+  "local",
+  "roaming",
+  "locallow",
+  "program files",
+  "program files (x86)",
+  "programdata",
+  "documents",
+  "my documents",
+  "downloads",
+  "saved games",
+  "windows",
+  "users",
+]);
+
+/**
+ * Structural/container folders: scan roots, drive roots, user profile,
+ * AppData trees, Program Files etc. They are aggregators - never shown
+ * as a "largest app folder" or a leftover, only as scopes/groups.
+ */
+export function isStructuralFolder(path: string, targets: string[] = []): boolean {
+  const p = path.replace(/[\\/]+$/, "").toLowerCase();
+  if (/^[a-z]:$/.test(p)) return true; // drive root like "c:"
+  if (/^[a-z]:\\users\\[^\\]+$/.test(p)) return true; // user profile
+  if (
+    targets.some((t) => t.replace(/[\\/]+$/, "").toLowerCase() === p)
+  )
+    return true; // scan root itself
+  const base = p.split("\\").pop() ?? p;
+  if (!STRUCTURAL_BASES.has(base)) return false;
+  // "local"/"roaming"/"locallow" only count as containers under appdata.
+  if (["local", "roaming", "locallow"].includes(base)) {
+    return p.includes("\\appdata\\");
+  }
+  return true;
 }

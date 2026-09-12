@@ -5,7 +5,13 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { getColumnPrefs, resetColumnPrefs, setColumnPref } from "../lib/api";
+import {
+  getColumnPrefs,
+  getSetting,
+  resetColumnPrefs,
+  setColumnPref,
+  setSetting,
+} from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { ContextMenu, type CtxItem, type CtxState } from "./ContextMenu";
 import { Tabs, type TabDef } from "./Tabs";
@@ -24,6 +30,8 @@ export interface ColDef<T> {
   render?: (row: T) => React.ReactNode;
   /** Plain-text value used for tooltips and "copy row". */
   value?: (row: T) => string;
+  /** Raw value used for sorting (bytes, timestamps). Falls back to value(). */
+  sortValue?: (row: T) => number | string;
 }
 
 interface ColState {
@@ -51,6 +59,8 @@ export interface DataTableProps<T> {
   onTabChange?: (id: string) => void;
   /** Small inline note shown under the tab row (not a big banner). */
   info?: React.ReactNode;
+  /** Double-click on a row (details dialog). */
+  onRowDblClick?: (row: T) => void;
 }
 
 export function DataTable<T>({
@@ -70,6 +80,7 @@ export function DataTable<T>({
   activeTab,
   onTabChange,
   info,
+  onRowDblClick,
 }: DataTableProps<T>) {
   const { t } = useI18n();
   const [prefs, setPrefs] = useState<Record<string, ColState>>({});
@@ -87,6 +98,52 @@ export function DataTable<T>({
   } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [wrapW, setWrapW] = useState(0);
+  const [sort, setSort] = useState<{ col: string; dir: "asc" | "desc" } | null>(
+    null,
+  );
+
+  // Persisted sort state per table id.
+  useEffect(() => {
+    getSetting(`sort.${tableId}`).then((v) => {
+      try {
+        setSort(v ? JSON.parse(v) : null);
+      } catch {
+        setSort(null);
+      }
+    });
+  }, [tableId]);
+
+  const cycleSort = useCallback(
+    (colId: string) => {
+      setSort((cur) => {
+        const next =
+          cur?.col !== colId
+            ? { col: colId, dir: "asc" as const }
+            : cur.dir === "asc"
+              ? { col: colId, dir: "desc" as const }
+              : null;
+        setSetting(`sort.${tableId}`, next ? JSON.stringify(next) : "");
+        return next;
+      });
+    },
+    [tableId],
+  );
+
+  const sortedRows = useMemo(() => {
+    if (!sort) return rows;
+    const col = columns.find((c) => c.id === sort.col);
+    if (!col) return rows;
+    const sv =
+      col.sortValue ?? ((r: T) => (col.value ? col.value(r) : ""));
+    const mult = sort.dir === "asc" ? 1 : -1;
+    return [...rows].sort((a, b) => {
+      const va = sv(a);
+      const vb = sv(b);
+      if (typeof va === "number" && typeof vb === "number")
+        return (va - vb) * mult;
+      return String(va).localeCompare(String(vb)) * mult;
+    });
+  }, [rows, sort, columns]);
 
   // Track the scroll container's width so the table can exactly fill it
   // (a spacer column absorbs the remainder - resizing one column never
@@ -318,7 +375,7 @@ export function DataTable<T>({
       <div className="panel-head" style={{ position: "relative" }}>
         {title && <span>{title}</span>}
         <span className="muted" style={{ fontWeight: 400 }}>
-          {t("common.items", { count: rows.length })}
+          {t("common.items", { count: sortedRows.length })}
         </span>
         {headExtra}
         <span className="spacer" />
@@ -390,8 +447,20 @@ export function DataTable<T>({
                       setDropSide(null);
                     }}
                     onContextMenu={(e) => headerMenu(e, c.def.id)}
+                    onClick={(e) => {
+                      if ((e.target as HTMLElement).closest(".col-resizer"))
+                        return;
+                      cycleSort(c.def.id);
+                    }}
                   >
-                    <span className="th-label">{c.def.title}</span>
+                    <span className="th-label">
+                      {c.def.title}
+                      {sort?.col === c.def.id && (
+                        <span className="sort-arrow">
+                          {sort.dir === "asc" ? " ↑" : " ↓"}
+                        </span>
+                      )}
+                    </span>
                     <span
                       className={
                         "col-resizer" +
@@ -427,10 +496,13 @@ export function DataTable<T>({
                 </td>
               </tr>
             )}
-            {rows.map((row) => (
+            {sortedRows.map((row) => (
               <tr
                 key={rowKey(row)}
                 onContextMenu={(e) => onRowContext(e, row, null)}
+                onDoubleClick={
+                  onRowDblClick ? () => onRowDblClick(row) : undefined
+                }
               >
                 {visibleCols.flatMap((c, i) => {
                   const text = c.def.value ? c.def.value(row) : undefined;

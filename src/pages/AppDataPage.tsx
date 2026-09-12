@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import type { ScanProgress, ScanReport } from "../types";
+import type { FolderEntry, ScanProgress, ScanReport } from "../types";
 import {
   cancelScan,
   getAppDataRoots,
   getLastReport,
+  isStructuralFolder,
   isTauri,
   startScan,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
 import { TableShell } from "../components/TableShell";
+import { DetailsModal } from "../components/DetailsModal";
 import { folderColumns, pathContextMenu } from "../lib/columns";
 
 export function AppDataPage() {
@@ -24,6 +26,7 @@ export function AppDataPage() {
 
   useEffect(() => {
     getAppDataRoots().then(setRoots);
+    getLastReport().then(setReport);
     if (isTauri) {
       listen<ScanProgress>("scan-progress", (e) => {
         setProgress(e.payload);
@@ -55,22 +58,56 @@ export function AppDataPage() {
     show: ["status"],
     hide: ["files", "folders", "confidence"],
   });
-  const [tab, setTab] = useState<"local" | "roaming" | "locallow">("local");
+  const lCols = folderColumns(t, {
+    show: ["status"],
+    hide: ["files", "folders", "confidence"],
+    leftover: true,
+  });
+  const [tab, setTab] = useState<
+    "all" | "apps" | "games" | "cache" | "saves" | "unknown" | "leftover" | "ignored"
+  >("all");
+  const [subScope, setSubScope] = useState<"all" | "local" | "roaming" | "locallow">(
+    "all",
+  );
+  const [detail, setDetail] = useState<FolderEntry | null>(null);
+  const reload = () => getLastReport().then(setReport);
+
+  // What it IS matters more than where it sits - tabs split by content.
   const all = (report?.folders ?? []).filter(
     (f) => f.path.toLowerCase().includes("appdata") && f.exists !== false,
   );
-  const sub = (key: string) =>
-    all.filter((f) => f.parent_path.toLowerCase().replace(/[\\/]+$/, "").endsWith(`\\${key}`));
-  const byTab: Record<string, typeof all> = {
-    local: sub("local"),
-    roaming: sub("roaming"),
-    locallow: sub("locallow"),
+  const isGameish = (f: FolderEntry) =>
+    f.detected_type.includes("game") ||
+    f.detected_type.includes("save") ||
+    f.detected_type.includes("renpy");
+  const isCache = (f: FolderEntry) =>
+    f.risk === "green" || f.detected_type.includes("cache");
+  const isLeftover = (f: FolderEntry) =>
+    !f.owner_app && !f.is_ignored && f.risk !== "red" && !isStructuralFolder(f.path);
+  const byTabAll: Record<string, FolderEntry[]> = {
+    all,
+    apps: all.filter((f) => f.owner_app && !isGameish(f) && !f.is_ignored),
+    games: all.filter((f) => isGameish(f) && !f.is_ignored),
+    cache: all.filter((f) => isCache(f) && !isGameish(f) && !f.is_ignored),
+    saves: all.filter((f) => f.detected_type.includes("save") && !f.is_ignored),
+    unknown: all.filter(
+      (f) => !f.owner_app && f.detected_type === "unknown" && !f.is_ignored,
+    ),
+    leftover: all.filter(isLeftover),
+    ignored: all.filter((f) => f.is_ignored),
   };
-  const tabs = [
-    { id: "local", label: "Local", count: byTab.local.length },
-    { id: "roaming", label: "Roaming", count: byTab.roaming.length },
-    { id: "locallow", label: "LocalLow", count: byTab.locallow.length },
-  ];
+  const scoped =
+    subScope === "all"
+      ? undefined
+      : (f: FolderEntry) =>
+          f.path.toLowerCase().includes(`\\appdata\\${subScope}\\`);
+  const rowsFor = (k: keyof typeof byTabAll) =>
+    scoped ? byTabAll[k].filter(scoped) : byTabAll[k];
+  const tabs = (Object.keys(byTabAll) as (keyof typeof byTabAll)[]).map((id) => ({
+    id,
+    label: t(`appdata.tab.${id}`),
+    countText: String(rowsFor(id).length),
+  }));
 
   return (
     <>
@@ -110,14 +147,39 @@ export function AppDataPage() {
         tabs={tabs}
         activeTab={tab}
         onTabChange={(id) => setTab(id as typeof tab)}
-        columns={fCols}
-        rows={byTab[tab]}
+        columns={tab === "leftover" ? lCols : fCols}
+        rows={rowsFor(tab)}
         rowKey={(r) => r.path}
         tooltips={settings.tooltips}
-        contextMenu={pathContextMenu(t, fCols)}
+        contextMenu={pathContextMenu(t, tab === "leftover" ? lCols : fCols, {
+          labels: true,
+          info: setDetail,
+        })}
+        onRowDblClick={setDetail}
         emptyText={t("appdata.empty")}
-        info={t("appdata.note")}
+        info={
+          <div className="filter-row">
+            <label className="muted">{t("dash.scope")}</label>
+            <select
+              className="input"
+              style={{ width: 110 }}
+              value={subScope}
+              onChange={(e) => setSubScope(e.target.value as typeof subScope)}
+            >
+              <option value="all">{t("appdata.scopeAll")}</option>
+              <option value="local">Local</option>
+              <option value="roaming">Roaming</option>
+              <option value="locallow">LocalLow</option>
+            </select>
+            <span className="muted">{t("appdata.note")}</span>
+          </div>
+        }
         style={{ flex: 1 }}
+      />
+      <DetailsModal
+        entry={detail}
+        onClose={() => setDetail(null)}
+        onChanged={reload}
       />
     </>
   );

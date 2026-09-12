@@ -19,10 +19,18 @@ export interface CtxState {
 
 function MenuItem({ it }: { it: CtxItem }) {
   const [subOpen, setSubOpen] = useState(false);
+  const itemRef = useRef<HTMLDivElement>(null);
   if (it.separator) return <div className="ctx-sep" />;
   const hasChildren = !!it.children?.length;
+  // Flip the submenu left when there is not enough room on the right.
+  const subFlip = () => {
+    const r = itemRef.current?.getBoundingClientRect();
+    if (!r) return false;
+    return r.right + 200 > window.innerWidth;
+  };
   return (
     <div
+      ref={itemRef}
       className={
         "ctx-item" +
         (it.disabled ? " disabled" : "") +
@@ -43,7 +51,10 @@ function MenuItem({ it }: { it: CtxItem }) {
       <span className="ctx-label">{it.label}</span>
       {hasChildren && <span className="ctx-arrow">▸</span>}
       {hasChildren && subOpen && (
-        <div className="ctx-menu ctx-sub" role="menu">
+        <div
+          className={"ctx-menu ctx-sub" + (subFlip() ? " ctx-sub-left" : "")}
+          role="menu"
+        >
           {it.children!.map((c, i) => (
             <MenuItem key={i} it={c} />
           ))}
@@ -61,6 +72,20 @@ export function ContextMenu({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+
+  // After mount, measure the real menu and clamp it inside the viewport -
+  // flips up/left when the menu would overflow the app window.
+  useEffect(() => {
+    setPos(null);
+    if (!state) return;
+    const el = ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const x = Math.max(4, Math.min(state.x, window.innerWidth - r.width - 4));
+    const y = Math.max(4, Math.min(state.y, window.innerHeight - r.height - 4));
+    setPos({ x, y });
+  }, [state]);
 
   useEffect(() => {
     if (!state) return;
@@ -82,9 +107,10 @@ export function ContextMenu({
 
   if (!state) return null;
 
-  const style: React.CSSProperties = {
-    left: Math.min(state.x, window.innerWidth - 240),
-    top: Math.min(state.y, window.innerHeight - 320),
+  const style: React.CSSProperties = pos ?? {
+    left: state.x,
+    top: state.y,
+    visibility: "hidden",
   };
 
   return (

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import type { ScanReport } from "../types";
-import { getLastReport } from "../lib/api";
+import type { FolderEntry, ScanReport } from "../types";
+import { getLastReport, isStructuralFolder } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
 import { TableShell } from "../components/TableShell";
+import { DetailsModal } from "../components/DetailsModal";
 import { folderColumns, pathContextMenu } from "../lib/columns";
 
 type Tab = "unknown" | "appdata" | "gamedata" | "cache" | "ignored";
@@ -14,6 +15,7 @@ export function UnknownFolders() {
   const [report, setReport] = useState<ScanReport | null>(null);
   const [notice, setNotice] = useState("");
   const [tab, setTab] = useState<Tab>("unknown");
+  const [detail, setDetail] = useState<FolderEntry | null>(null);
 
   const load = useCallback(() => {
     getLastReport().then(setReport);
@@ -30,6 +32,7 @@ export function UnknownFolders() {
       (f) =>
         !f.is_ignored &&
         f.risk !== "red" &&
+        !isStructuralFolder(f.path, report?.targets ?? []) &&
         (f.detected_type === "unknown" ||
           (!f.owner_app && f.confidence < 50)),
     ),
@@ -77,13 +80,20 @@ export function UnknownFolders() {
         tooltips={settings.tooltips}
         contextMenu={pathContextMenu(t, cols, {
           labels: true,
+          info: setDetail,
           onChanged: () => {
             setNotice(t("unknown.labelSaved"));
             load();
           },
         })}
+        onRowDblClick={setDetail}
         emptyText={t("unknown.empty")}
         info={t("unknown.lookupNote")}
+      />
+      <DetailsModal
+        entry={detail}
+        onClose={() => setDetail(null)}
+        onChanged={load}
       />
     </>
   );

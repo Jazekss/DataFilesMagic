@@ -7,6 +7,8 @@ export interface TabDef {
   /** Overrides the rendered count text, e.g. "50 / 1,284". */
   countText?: string;
   disabled?: boolean;
+  /** Custom scope tabs get a subtle accent background. */
+  custom?: boolean;
 }
 
 /**
@@ -64,7 +66,9 @@ export function Tabs({
           aria-selected={active === tab.id}
           tabIndex={active === tab.id ? 0 : -1}
           className={
-            "tab" + (active === tab.id ? " active" : "")
+            "tab" +
+            (active === tab.id ? " active" : "") +
+            (tab.custom ? " custom" : "")
           }
           disabled={tab.disabled}
           onClick={() => onChange(tab.id)}

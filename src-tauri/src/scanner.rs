@@ -183,6 +183,7 @@ fn collect_large_files(
 /// This is read-only: nothing is created, moved, or deleted.
 pub fn run_scan(
     targets: &[String],
+    private: &std::collections::HashMap<String, String>,
     cancel: &AtomicBool,
     mut on_progress: impl FnMut(ScanProgress),
 ) -> ScanReport {
@@ -296,6 +297,15 @@ pub fn run_scan(
                 continue;
             }
 
+            // User-flagged private folders: "ignore" drops them entirely,
+            // "noscan" lists the folder but never looks inside, "count"
+            // still measures it (children are never listed as entries).
+            let priv_mode = private.get(&path.to_string_lossy().to_lowercase());
+            if priv_mode.is_some_and(|m| m == "ignore") {
+                continue;
+            }
+            let priv_noscan = priv_mode.is_some_and(|m| m == "noscan");
+
             let name = dir_name(&path);
             let c = classify(&path, &name);
             let protected = c.risk.as_str() == "red";
@@ -307,8 +317,8 @@ pub fn run_scan(
                     report.folders.len() as u64,
                 )
             };
-            let stats = if protected {
-                // RED: record the folder but do not descend.
+            let stats = if protected || priv_noscan {
+                // RED/private: record the folder but do not descend.
                 None
             } else {
                 measure_dir(&path, cancel, &mut denied, &mut |p| progress_cb(p))
@@ -339,7 +349,7 @@ pub fn run_scan(
                     }
                 }
                 None => {
-                    if protected {
+                    if protected || priv_noscan {
                         if seen_paths.insert(path.to_string_lossy().to_lowercase()) {
                             report.folders.push(FolderEntry {
                                 path: path.to_string_lossy().to_string(),
@@ -355,7 +365,11 @@ pub fn run_scan(
                                 owner_source: c.owner_app.as_ref().map(|_| "rules".to_string()),
                                 confidence: c.confidence,
                                 is_ignored: false,
-                                note: Some("protected - deep scan skipped".to_string()),
+                                note: Some(if priv_noscan {
+                                    "private - contents not scanned".to_string()
+                                } else {
+                                    "protected - deep scan skipped".to_string()
+                                }),
                                 exists: true,
                                 last_verified_at: 0,
                             });
@@ -367,15 +381,18 @@ pub fn run_scan(
                 }
             }
             // Also sweep large files one level inside the child to catch
-            // items like <child>/subdir/big.iso cheaply.
-            collect_large_files(&path, cancel, &mut denied, &mut report.files, &mut |p| {
-                progress(
-                    p,
-                    dirs_scanned_live,
-                    files_seen_live,
-                    report.folders.len() as u64,
-                )
-            });
+            // items like <child>/subdir/big.iso cheaply. Private folders in
+            // "noscan"/"ignore" mode never get swept.
+            if priv_mode.is_none() || priv_mode.is_some_and(|m| m == "count") {
+                collect_large_files(&path, cancel, &mut denied, &mut report.files, &mut |p| {
+                    progress(
+                        p,
+                        dirs_scanned_live,
+                        files_seen_live,
+                        report.folders.len() as u64,
+                    )
+                });
+            }
         }
     }
 
@@ -615,7 +632,12 @@ mod tests {
     fn scan_produces_classified_entries() {
         let tmp = build_fixture();
         let cancel = AtomicBool::new(false);
-        let report = run_scan(&[tmp.path().to_string_lossy().to_string()], &cancel, |_| {});
+        let report = run_scan(
+            &[tmp.path().to_string_lossy().to_string()],
+            &std::collections::HashMap::new(),
+            &cancel,
+            |_| {},
+        );
         assert!(!report.cancelled);
         assert!(report
             .folders
@@ -630,7 +652,12 @@ mod tests {
     fn scan_can_be_cancelled() {
         let tmp = build_fixture();
         let cancel = AtomicBool::new(true); // cancelled before start
-        let report = run_scan(&[tmp.path().to_string_lossy().to_string()], &cancel, |_| {});
+        let report = run_scan(
+            &[tmp.path().to_string_lossy().to_string()],
+            &std::collections::HashMap::new(),
+            &cancel,
+            |_| {},
+        );
         assert!(report.cancelled);
         assert!(report.folders.is_empty());
     }

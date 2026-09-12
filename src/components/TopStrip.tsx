@@ -2,7 +2,13 @@ import type { DriveInfo } from "../types";
 import { fmtBytes } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 
-export function TopStrip({ drives }: { drives: DriveInfo[] }) {
+export function TopStrip({
+  drives,
+  onDriveClick,
+}: {
+  drives: DriveInfo[];
+  onDriveClick?: (mount: string) => void;
+}) {
   const { t } = useI18n();
   return (
     <div className="drive-strip">
@@ -10,8 +16,9 @@ export function TopStrip({ drives }: { drives: DriveInfo[] }) {
         const pct = d.total_bytes ? (d.used_bytes / d.total_bytes) * 100 : 0;
         return (
           <div
-            className="drive-chip"
+            className={"drive-chip" + (onDriveClick ? " clickable" : "")}
             key={d.mount}
+            onClick={() => onDriveClick?.(d.mount)}
             title={`${d.name} ${d.label ? `(${d.label}) ` : ""}${d.file_system}${d.is_removable ? " · removable" : ""}`}
           >
             <span className="dc-name">{d.name}</span>

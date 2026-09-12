@@ -1,3 +1,4 @@
+import { isValidElement } from "react";
 import type { ColDef } from "../components/DataTable";
 import type { CtxItem } from "../components/ContextMenu";
 import type { FileEntry, FolderEntry, InstalledApp } from "../types";
@@ -12,6 +13,19 @@ import {
 } from "./api";
 import { RiskBadge } from "../components/RiskBadge";
 import type { TFunction } from "./types";
+
+/** Flattens a ReactNode into plain text (for copy-details). */
+export function detailLine(v: unknown): string {
+  if (v == null) return "-";
+  if (typeof v === "string") return v;
+  if (typeof v === "number") return String(v);
+  if (isValidElement(v)) {
+    const c = (v.props as { children?: unknown })?.children;
+    if (Array.isArray(c)) return c.map(detailLine).join("");
+    return detailLine(c);
+  }
+  return String(v);
+}
 
 export function copyText(text: string) {
   try {
@@ -55,6 +69,8 @@ export function pathContextMenu<T extends { path: string; name: string; is_ignor
     labels?: boolean;
     placeholders?: boolean;
     onChanged?: () => void;
+    /** Opens the details modal for the row. */
+    info?: (row: T) => void;
   },
 ): (row: T, columnId: string | null) => CtxItem[] {
   return (row, columnId) => {
@@ -66,6 +82,9 @@ export function pathContextMenu<T extends { path: string; name: string; is_ignor
 
     const items: CtxItem[] = [];
 
+    if (opts?.info) {
+      items.push({ label: t("ctx.info"), onClick: () => opts.info!(row) });
+    }
     if (cellValue && !onPath) {
       items.push({
         label: t("ctx.copyCell"),
@@ -244,6 +263,7 @@ export function folderColumns(
       width: 110,
       num: true,
       required: true,
+      sortValue: (r) => r.size_bytes,
       value: (r) => fmtBytes(r.size_bytes),
       render: (r) => <span className="mono">{fmtBytes(r.size_bytes)}</span>,
     },
@@ -251,6 +271,7 @@ export function folderColumns(
       id: "modified",
       title: t("table.modified"),
       width: 150,
+      sortValue: (r) => r.modified_at,
       value: (r) => fmtDate(r.modified_at),
       render: (r) => <span className="muted">{fmtDate(r.modified_at)}</span>,
     },
@@ -259,6 +280,7 @@ export function folderColumns(
       title: t("table.files"),
       width: 80,
       num: true,
+      sortValue: (r) => r.file_count,
       defaultVisible: false,
       value: (r) => String(r.file_count),
     },
@@ -267,6 +289,7 @@ export function folderColumns(
       title: t("table.folders"),
       width: 80,
       num: true,
+      sortValue: (r) => r.folder_count,
       defaultVisible: false,
       value: (r) => String(r.folder_count),
     },
@@ -295,6 +318,7 @@ export function folderColumns(
       title: t("table.confidence"),
       width: 100,
       num: true,
+      sortValue: (r) => r.confidence,
       defaultVisible: false,
       value: (r) => `${r.confidence}%`,
     },
@@ -348,6 +372,7 @@ export function fileColumns(t: TFunction): ColDef<FileEntry>[] {
       width: 110,
       num: true,
       required: true,
+      sortValue: (r) => r.size_bytes,
       value: (r) => fmtBytes(r.size_bytes),
       render: (r) => <span className="mono">{fmtBytes(r.size_bytes)}</span>,
     },
@@ -355,6 +380,7 @@ export function fileColumns(t: TFunction): ColDef<FileEntry>[] {
       id: "modified",
       title: t("table.modified"),
       width: 150,
+      sortValue: (r) => r.modified_at,
       value: (r) => fmtDate(r.modified_at),
       render: (r) => <span className="muted">{fmtDate(r.modified_at)}</span>,
     },
@@ -374,6 +400,59 @@ export function fileColumns(t: TFunction): ColDef<FileEntry>[] {
         r.risk ? <RiskBadge risk={r.risk} /> : <span className="muted">-</span>,
     },
   ];
+}
+
+/** Context menu for installed-app rows (no filesystem entry). */
+export function appContextMenu(
+  t: TFunction,
+  cols: ColDef<InstalledApp>[],
+  opts?: { info?: (row: InstalledApp) => void },
+): (row: InstalledApp, columnId: string | null) => CtxItem[] {
+  return (row, columnId) => {
+    const clickedCol = columnId
+      ? cols.find((c) => c.id === columnId)
+      : undefined;
+    const cellValue = clickedCol?.value ? clickedCol.value(row) : null;
+    const items: CtxItem[] = [];
+    if (opts?.info) {
+      items.push({ label: t("ctx.info"), onClick: () => opts.info!(row) });
+    }
+    if (cellValue) {
+      items.push({
+        label: t("ctx.copyCell"),
+        onClick: () => copyText(cellValue),
+      });
+    }
+    items.push(
+      { label: t("ctx.copyName"), onClick: () => copyText(row.name) },
+      {
+        label: t("ctx.copyRow"),
+        onClick: () => copyText(rowText(cols, row)),
+      },
+    );
+    if (row.install_location) {
+      items.push(
+        { separator: true },
+        {
+          label: t("ctx.openFolder"),
+          disabled: !isTauri,
+          onClick: () => openPath(row.install_location!),
+        },
+        {
+          label: t("ctx.copyPath"),
+          onClick: () => copyText(row.install_location!),
+        },
+      );
+    }
+    // Read-only: uninstall is shown but never executed.
+    if (row.uninstall_command) {
+      items.push({
+        label: t("ctx.copyUninstall"),
+        onClick: () => copyText(row.uninstall_command!),
+      });
+    }
+    return items;
+  };
 }
 
 export function fileContextMenu(
@@ -444,6 +523,7 @@ export function appColumns(
       title: t("table.estimatedSize"),
       width: 110,
       num: true,
+      sortValue: (r) => r.estimated_size_bytes ?? 0,
       value: (r) =>
         r.estimated_size_bytes ? fmtBytes(r.estimated_size_bytes) : "-",
       render: (r) =>

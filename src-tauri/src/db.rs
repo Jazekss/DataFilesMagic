@@ -124,6 +124,14 @@ CREATE TABLE IF NOT EXISTS lookup_results (
     source TEXT,
     checked_at INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS user_overrides (
+    path TEXT PRIMARY KEY,
+    owner_name TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS table_layouts (
     table_id TEXT NOT NULL,
     column_id TEXT NOT NULL,
@@ -384,6 +392,52 @@ impl Db {
              ON CONFLICT(path, label) DO NOTHING",
             params![path, label],
         );
+    }
+
+    /// Manual owner/category/note for a path - highest-priority signal
+    /// in ownership detection.
+    pub fn set_user_override(&self, path: &str, owner: &str, category: &str, note: &str) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let conn = self.conn.lock();
+        let _ = conn.execute(
+            "INSERT INTO user_overrides (path, owner_name, category, note, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+             ON CONFLICT(path) DO UPDATE SET owner_name = excluded.owner_name,
+               category = excluded.category, note = excluded.note,
+               updated_at = excluded.updated_at",
+            params![path, owner, category, note, now],
+        );
+    }
+
+    pub fn remove_user_override(&self, path: &str) {
+        let conn = self.conn.lock();
+        let _ = conn.execute("DELETE FROM user_overrides WHERE path = ?1", params![path]);
+    }
+
+    /// map: lowercase path -> (owner_name, category, note)
+    pub fn user_overrides(&self) -> std::collections::HashMap<String, (String, String, String)> {
+        let conn = self.conn.lock();
+        let mut stmt = conn
+            .prepare("SELECT path, owner_name, category, note FROM user_overrides")
+            .unwrap();
+        stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?.to_lowercase(),
+                (
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ),
+            ))
+        })
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .collect()
     }
 
     pub fn insert_scan_results(&self, scan_id: &str, scanned_at: i64, entries: &[FolderEntry]) {

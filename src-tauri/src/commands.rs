@@ -1,3 +1,4 @@
+use crate::db;
 use crate::platform;
 use crate::registry_apps;
 use crate::scanner;
@@ -97,7 +98,23 @@ pub fn start_scan(
             });
             r
         } else {
-            scanner::run_scan(&targets, &cancel, &mut emit)
+            // Private folders configured by the user (path -> mode:
+            // ignore / noscan / count).
+            let private: std::collections::HashMap<String, String> = db
+                .get_setting("privateFolders")
+                .and_then(|v| serde_json::from_str::<Vec<serde_json::Value>>(&v).ok())
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|o| {
+                            Some((
+                                o["path"].as_str()?.trim_end_matches('\\').to_lowercase(),
+                                o["mode"].as_str()?.to_string(),
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            scanner::run_scan(&targets, &private, &cancel, &mut emit)
         };
         report.scan_id = sid.clone();
 
@@ -110,13 +127,14 @@ pub fn start_scan(
             scanner::enrich_owners(&mut report, &apps);
         }
 
-        // Persist folder results and apply ignored flags.
+        // Persist folder results and apply ignored flags + user overrides.
         let ignored = db.ignored_paths();
         for f in &mut report.folders {
             if ignored.contains(&f.path) {
                 f.is_ignored = true;
             }
         }
+        apply_user_overrides(&mut report, &db);
         db.insert_scan_results(&report.scan_id, report.finished_at, &report.folders);
         // Persist the full report so results survive reload/restart.
         db.save_report(&report);
@@ -165,8 +183,37 @@ fn last_report(state: &State<AppState>) -> Option<ScanReport> {
         if platform::is_windows() {
             scanner::verify_report(r);
         }
+        apply_user_overrides(r, &state.db);
     }
     cached
+}
+
+/// Manual owner/category/note labels outrank every automatic signal.
+fn apply_user_overrides(report: &mut ScanReport, db: &db::Db) {
+    let overrides = db.user_overrides();
+    if overrides.is_empty() {
+        return;
+    }
+    for f in &mut report.folders {
+        if let Some((owner, category, note)) = overrides.get(&f.path.to_lowercase()) {
+            if !owner.is_empty() && f.risk != "red" {
+                f.owner_app = Some(owner.clone());
+                f.owner_source = Some("user_label".to_string());
+                f.confidence = 100;
+            }
+            match category.as_str() {
+                "app" => f.detected_type = "app_data".to_string(),
+                "game" => f.detected_type = "game_data".to_string(),
+                "cache" => f.detected_type = "cache".to_string(),
+                "save" => f.detected_type = "saves".to_string(),
+                "ignore" => f.is_ignored = true,
+                _ => {}
+            }
+            if !note.is_empty() {
+                f.note = Some(note.clone());
+            }
+        }
+    }
 }
 
 #[tauri::command]
@@ -387,6 +434,22 @@ pub fn set_ignored(state: State<AppState>, path: String, ignored: bool) {
 #[tauri::command]
 pub fn set_user_label(state: State<AppState>, path: String, label: String) {
     state.db.set_user_label(&path, &label);
+}
+
+#[tauri::command]
+pub fn set_folder_override(
+    state: State<AppState>,
+    path: String,
+    owner: String,
+    category: String,
+    note: String,
+) {
+    state.db.set_user_override(&path, &owner, &category, &note);
+}
+
+#[tauri::command]
+pub fn remove_folder_override(state: State<AppState>, path: String) {
+    state.db.remove_user_override(&path);
 }
 
 /// Cached online-lookup results (placeholder pipeline - the online

@@ -50,6 +50,8 @@ pub fn run() {
             commands::reset_column_prefs,
             commands::set_ignored,
             commands::set_user_label,
+            commands::set_folder_override,
+            commands::remove_folder_override,
             commands::get_lookup_result,
             commands::save_lookup_result,
         ])

@@ -4,6 +4,7 @@ import type { FolderEntry, InstalledApp, ScanReport } from "../types";
 import {
   getLastReport,
   getSetting,
+  isStructuralFolder,
   isTauri,
   listInstalledApps,
   listStoreApps,
@@ -13,13 +14,13 @@ import {
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
 import { TableShell } from "../components/TableShell";
+import { DetailsModal } from "../components/DetailsModal";
 import {
   appColumns,
-  copyText,
+  appContextMenu,
   folderColumns,
   pathContextMenu,
 } from "../lib/columns";
-import type { CtxItem } from "../components/ContextMenu";
 
 const PORTABLE_KEY = "portableRoots";
 type Tab = "installed" | "windows" | "games" | "portable" | "leftovers";
@@ -54,6 +55,7 @@ export function AppsGames() {
   const [portable, setPortable] = useState<string[]>([]);
   const [portableInput, setPortableInput] = useState("");
   const [tab, setTab] = useState<Tab>("installed");
+  const [detail, setDetail] = useState<FolderEntry | InstalledApp | null>(null);
 
   useEffect(() => {
     listInstalledApps().then(setApps);
@@ -90,19 +92,24 @@ export function AppsGames() {
   }, [addPortable]);
 
   const folders = report?.folders ?? [];
+  // Games tab = game installations/profiles, never AppData save/cache
+  // folders (those live under AppData -> Games).
   const gameRows = folders.filter(
     (f) =>
       f.exists !== false &&
-      (f.detected_type.includes("game") || f.detected_type.includes("save")),
+      !f.is_ignored &&
+      (f.detected_type.includes("game") || f.detected_type === "portable_app") &&
+      !/appdata|programdata/i.test(f.path),
   );
-  // Leftovers: folders that look like app/game data but have NO owner -
-  // anything attributed to an installed/store/portable app or a known
-  // game is excluded by definition.
+  // Leftovers: ownerless lookalikes in AppData/ProgramData - never
+  // structural containers, never owned app data.
   const leftoverRows = folders.filter(
     (f) =>
       f.exists !== false &&
       !f.owner_app &&
       !f.is_ignored &&
+      f.risk !== "red" &&
+      !isStructuralFolder(f.path, report?.targets ?? []) &&
       (["app_data", "unknown", "portable_app"].includes(f.detected_type) ||
         f.detected_type.includes("game") ||
         f.detected_type.includes("save")) &&
@@ -124,14 +131,11 @@ export function AppsGames() {
     show: ["status"],
     leftover: true,
   });
-  const appMenu = (row: InstalledApp): CtxItem[] => [
-    { label: t("ctx.copyName"), onClick: () => copyText(row.name) },
-    {
-      label: t("ctx.copyPath"),
-      disabled: !row.install_location,
-      onClick: () => copyText(row.install_location ?? ""),
-    },
-  ];
+  const appMenu = appContextMenu(t, aCols, { info: setDetail });
+  const appStoreMenu = appContextMenu(t, aStoreCols, { info: setDetail });
+  const reload = useCallback(() => getLastReport().then(setReport), []);
+  const relatedFor = (name: string) =>
+    folders.filter((f) => f.owner_app === name);
 
   const tabs = [
     { id: "installed", label: t("apps.installed"), count: apps?.length ?? 0 },
@@ -196,6 +200,7 @@ export function AppsGames() {
           rows={apps ?? []}
           rowKey={(r) => r.name + (r.registry_key ?? "")}
           contextMenu={appMenu}
+          onRowDblClick={setDetail}
           emptyText={apps === null ? t("apps.loading") : t("apps.empty")}
         />
       )}
@@ -206,7 +211,8 @@ export function AppsGames() {
           columns={aStoreCols}
           rows={storeApps ?? []}
           rowKey={(r) => r.name}
-          contextMenu={appMenu}
+          contextMenu={appStoreMenu}
+          onRowDblClick={setDetail}
           emptyText={storeApps === null ? t("apps.loading") : t("apps.empty")}
           info={t("apps.storeInfo")}
         />
@@ -218,7 +224,8 @@ export function AppsGames() {
           columns={fCols}
           rows={gameRows}
           rowKey={(r) => r.path}
-          contextMenu={pathContextMenu(t, fCols)}
+          contextMenu={pathContextMenu(t, fCols, { info: setDetail })}
+          onRowDblClick={setDetail}
           emptyText={t("apps.gamesEmpty")}
         />
       )}
@@ -229,7 +236,8 @@ export function AppsGames() {
           columns={fCols}
           rows={portableRows}
           rowKey={(r) => r.path}
-          contextMenu={pathContextMenu(t, fCols)}
+          contextMenu={pathContextMenu(t, fCols, { info: setDetail })}
+          onRowDblClick={setDetail}
           emptyText={t("apps.portableEmpty")}
           info={portableControls}
         />
@@ -241,10 +249,22 @@ export function AppsGames() {
           columns={lCols}
           rows={leftoverRows}
           rowKey={(r) => r.path}
-          contextMenu={pathContextMenu(t, lCols, { labels: true })}
+          contextMenu={pathContextMenu(t, lCols, {
+            labels: true,
+            info: setDetail,
+          })}
+          onRowDblClick={setDetail}
           emptyText={t("apps.leftoversEmpty")}
         />
       )}
+      <DetailsModal
+        entry={detail}
+        related={
+          detail && !("path" in detail) ? relatedFor(detail.name) : undefined
+        }
+        onClose={() => setDetail(null)}
+        onChanged={reload}
+      />
     </>
   );
 }

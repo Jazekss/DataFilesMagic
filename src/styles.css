@@ -348,6 +348,98 @@ body {
   flex: none;
 }
 
+.tab.custom {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.custom-target {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-radius: 3px;
+  padding: 2px 6px;
+}
+
+/* Modal */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 200;
+}
+.modal {
+  width: 560px;
+  max-width: calc(100vw - 40px);
+  max-height: calc(100vh - 80px);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+}
+.modal-body {
+  padding: 10px 12px;
+  overflow: auto;
+  font-size: 12px;
+}
+.modal-foot {
+  display: flex;
+  gap: 6px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.modal-sec {
+  margin: 10px 0 4px;
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--muted);
+}
+.detail-grid {
+  border-collapse: collapse;
+  width: 100%;
+}
+.detail-grid td {
+  padding: 2px 8px 2px 0;
+  vertical-align: top;
+}
+.detail-grid td:first-child {
+  width: 140px;
+  white-space: nowrap;
+}
+.detail-rel {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 1px 0;
+}
+.modal-form {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.modal-form .input {
+  flex: 1;
+  min-width: 140px;
+}
+
 /* Ownership/status badges in the Status column. */
 .status-badge {
   display: inline-block;
@@ -507,6 +599,10 @@ label.check input { accent-color: var(--accent); }
 .dtable tbody tr:hover td.sticky-right { background: var(--panel-hover); }
 
 /* Column resize handle - always faintly visible, accent on hover/drag. */
+.dtable thead th { cursor: pointer; }
+.sort-arrow { color: var(--accent); font-size: 10px; margin-left: 2px; }
+.ctx-sub-left { left: auto !important; right: 100%; }
+
 .col-resizer {
   position: absolute;
   top: 0;

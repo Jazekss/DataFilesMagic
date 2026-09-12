@@ -12,6 +12,7 @@ import {
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
 import { TableShell } from "../components/TableShell";
+import { DetailsModal } from "../components/DetailsModal";
 import { folderColumns, pathContextMenu } from "../lib/columns";
 
 const SETTINGS_KEY = "groupRoots";
@@ -23,6 +24,7 @@ function shortRootName(root: string): string {
 
 export function Groups() {
   const { t } = useI18n();
+  const [detail, setDetail] = useState<FolderEntry | null>(null);
   const { settings } = useSettings();
   const [report, setReport] = useState<ScanReport | null>(null);
   const [roots, setRoots] = useState<string[]>([]);
@@ -201,12 +203,18 @@ export function Groups() {
         rows={rows}
         rowKey={(r) => r.path}
         tooltips={settings.tooltips}
-        contextMenu={pathContextMenu(t, cols)}
+        contextMenu={pathContextMenu(t, cols, { info: setDetail })}
+        onRowDblClick={setDetail}
         emptyText={
           isCustomUncovered ? t("groups.notScanned") : t("groups.empty")
         }
         style={{ flex: 1 }}
         info={rootControls}
+      />
+      <DetailsModal
+        entry={detail}
+        onClose={() => setDetail(null)}
+        onChanged={() => getLastReport().then(setReport)}
       />
     </>
   );

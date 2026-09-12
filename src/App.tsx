@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { getCurrentWindow, LogicalSize, LogicalPosition } from "@tauri-apps/api/window";
 import type { DriveInfo, PageId, PlatformInfo } from "./types";
-import { getDrives, getPlatformInfo } from "./lib/api";
+import { getDrives, getPlatformInfo, getSetting, isTauri, setSetting } from "./lib/api";
 import { I18nProvider, isLang } from "./lib/i18n";
 import { SettingsProvider, useSettings } from "./lib/settings";
 import {
@@ -24,6 +25,18 @@ import { SafeCleanup } from "./pages/SafeCleanup";
 import { Settings } from "./pages/Settings";
 import { useI18n } from "./lib/i18n";
 
+const PAGE_IDS: PageId[] = [
+  "dashboard",
+  "scan",
+  "apps",
+  "appdata",
+  "largefiles",
+  "unknown",
+  "groups",
+  "cleanup",
+  "settings",
+];
+
 function Shell() {
   const { t } = useI18n();
   const { settings } = useSettings();
@@ -34,6 +47,67 @@ function Shell() {
   useEffect(() => {
     getDrives().then(setDrives);
     getPlatformInfo().then(setPlatform);
+    // Restore the last page visited.
+    getSetting("lastPage").then((v) => {
+      if (v && PAGE_IDS.includes(v as PageId)) setPage(v as PageId);
+    });
+  }, []);
+
+  // Persist the last page so restart returns to it.
+  useEffect(() => {
+    setSetting("lastPage", page);
+  }, [page]);
+
+  // Window state persistence: size/position/maximized, debounced.
+  useEffect(() => {
+    if (!isTauri) return;
+    const win = getCurrentWindow();
+    let debounce: ReturnType<typeof setTimeout> | undefined;
+    getSetting("windowState").then((v) => {
+      try {
+        const s = JSON.parse(v || "");
+        if (s.w > 300 && s.h > 200)
+          win.setSize(new LogicalSize(s.w, s.h));
+        if (Number.isFinite(s.x) && s.x > -32000 && s.x < 32000)
+          win.setPosition(new LogicalPosition(s.x, s.y));
+        if (s.maximized) win.maximize();
+      } catch {
+        /* no saved state yet */
+      }
+    });
+    const save = async () => {
+      try {
+        const maximized = await win.isMaximized();
+        if (maximized) {
+          setSetting("windowState", JSON.stringify({ maximized: true }));
+          return;
+        }
+        const size = await win.innerSize();
+        const pos = await win.outerPosition();
+        setSetting(
+          "windowState",
+          JSON.stringify({
+            w: size.width,
+            h: size.height,
+            x: pos.x,
+            y: pos.y,
+            maximized: false,
+          }),
+        );
+      } catch {
+        /* window already gone */
+      }
+    };
+    const bump = () => {
+      clearTimeout(debounce);
+      debounce = setTimeout(save, 400);
+    };
+    const un1 = win.onResized(bump);
+    const un2 = win.onMoved(bump);
+    return () => {
+      un1.then((u) => u());
+      un2.then((u) => u());
+    };
   }, []);
 
   // Apply theme + follow OS theme while in "system" mode.
@@ -51,10 +125,10 @@ function Shell() {
 
   const nonWindows = platform && !platform.is_windows;
 
-  // Context menus only exist inside data tables (headers + cells).
+  // Context menus only exist on table headers and cells.
   // Right-click anywhere else in the app does nothing.
   const guardContextMenu = (e: React.MouseEvent) => {
-    if (!(e.target as HTMLElement).closest(".dtable")) {
+    if (!(e.target as HTMLElement).closest("td, th")) {
       e.preventDefault();
     }
   };
@@ -62,7 +136,13 @@ function Shell() {
   return (
     <div className="app" onContextMenu={guardContextMenu}>
       <TitleBar />
-      <TopStrip drives={drives} />
+      <TopStrip
+        drives={drives}
+        onDriveClick={(mount) => {
+          window.dispatchEvent(new CustomEvent("dfm:scope", { detail: mount }));
+          setPage("dashboard");
+        }}
+      />
       {nonWindows && (
         <div style={{ padding: "4px 10px", background: "var(--panel-2)", borderBottom: "1px solid var(--border)" }}>
           <span className="mode-banner">{t("banner.demoMode")}</span>

@@ -21,7 +21,12 @@ fn fixture_scan_finds_top_level_entries() {
         return;
     }
     let cancel = AtomicBool::new(false);
-    let report = run_scan(&[root.to_string_lossy().to_string()], &cancel, |_| {});
+    let report = run_scan(
+        &[root.to_string_lossy().to_string()],
+        &std::collections::HashMap::new(),
+        &cancel,
+        |_| {},
+    );
     assert!(!report.cancelled);
     let names: Vec<&str> = report.folders.iter().map(|f| f.name.as_str()).collect();
     assert!(names.contains(&"AppData"));
@@ -36,7 +41,12 @@ fn fixture_scan_appdata_local() {
         return;
     }
     let cancel = AtomicBool::new(false);
-    let report = run_scan(&[root.to_string_lossy().to_string()], &cancel, |_| {});
+    let report = run_scan(
+        &[root.to_string_lossy().to_string()],
+        &std::collections::HashMap::new(),
+        &cancel,
+        |_| {},
+    );
     let discord = report
         .folders
         .iter()

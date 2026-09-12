@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { I18nProvider } from "../lib/i18n";
-import { fmtDate } from "../lib/api";
+import { fmtDate, isStructuralFolder } from "../lib/api";
 import { entryStatus, leftoverKind, folderColumns } from "../lib/columns";
 import { demoFolders } from "../lib/demo";
+import { DataTable } from "../components/DataTable";
 import type { FolderEntry } from "../types";
 import { AppsGames } from "../pages/AppsGames";
 
@@ -108,5 +109,97 @@ describe("Apps & Games counts", () => {
     expect(tab.textContent).toMatch(/Leftovers\s*0/);
     // And demo folders really do have owners, so 0 is meaningful.
     expect(demoFolders.some((f) => f.owner_app)).toBe(true);
+  });
+
+  it("Games tab shows installations only - AppData game data stays in AppData", async () => {
+    wrap(<AppsGames />);
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /Games/ })).toBeInTheDocument(),
+    );
+    // All demo game data lives under AppData -> the Games tab must be 0.
+    const games = screen.getByRole("tab", { name: /Games/ });
+    expect(games.textContent).toMatch(/Games\s*0/);
+  });
+});
+
+describe("structural folders", () => {
+  it("flags drive roots, appdata roots and well-known containers", () => {
+    expect(isStructuralFolder("C:\\")).toBe(true);
+    expect(isStructuralFolder("C:\\Users\\color")).toBe(true);
+    expect(isStructuralFolder("C:\\Users\\color\\AppData")).toBe(true);
+    expect(isStructuralFolder("C:\\Users\\color\\AppData\\Local")).toBe(true);
+    expect(isStructuralFolder("C:\\Program Files")).toBe(true);
+    expect(isStructuralFolder("C:\\ProgramData")).toBe(true);
+    expect(isStructuralFolder("C:\\Users\\color\\Downloads")).toBe(true);
+    // Targets themselves are structural.
+    expect(isStructuralFolder("X:\\Apps", ["X:\\Apps"])).toBe(true);
+  });
+
+  it("does not flag real app folders", () => {
+    expect(
+      isStructuralFolder("C:\\Users\\u\\AppData\\Local\\Discord"),
+    ).toBe(false);
+    expect(isStructuralFolder("C:\\Program Files\\Steam")).toBe(false);
+    expect(isStructuralFolder("X:\\Games\\Starfield")).toBe(false);
+  });
+});
+
+describe("table sorting", () => {
+  const t = (k: string) => k;
+  const rows: FolderEntry[] = [
+    {
+      path: "C:\\B", name: "B", parent_path: "C:\\", size_bytes: 10,
+      file_count: 0, folder_count: 0, modified_at: 100, detected_type: "x",
+      risk: "green", owner_app: null, confidence: 0, is_ignored: false,
+      note: null, exists: true, last_verified_at: 0,
+    },
+    {
+      path: "C:\\A", name: "A", parent_path: "C:\\", size_bytes: 5,
+      file_count: 0, folder_count: 0, modified_at: 200, detected_type: "x",
+      risk: "green", owner_app: null, confidence: 0, is_ignored: false,
+      note: null, exists: true, last_verified_at: 0,
+    },
+  ];
+
+  const firstCells = () =>
+    [...document.querySelectorAll("tbody tr td:first-child")].map(
+      (td) => td.textContent,
+    );
+
+  it("sorts by name, then size numerically, then restores default", async () => {
+    wrap(
+      <DataTable
+        tableId="test_sort"
+        columns={folderColumns(t)}
+        rows={rows}
+        rowKey={(r) => r.path}
+      />,
+    );
+    await waitFor(() => expect(firstCells()).toEqual(["B", "A"]));
+    fireEvent.click(screen.getByText("table.name"));
+    expect(firstCells()).toEqual(["A", "B"]);
+    // Size: 10 > 5 - ascending puts A (5) first.
+    fireEvent.click(screen.getByText("table.size"));
+    expect(firstCells()).toEqual(["A", "B"]);
+    fireEvent.click(screen.getByText("table.size"));
+    expect(firstCells()).toEqual(["B", "A"]);
+    // Third click restores default order.
+    fireEvent.click(screen.getByText("table.size"));
+    expect(firstCells()).toEqual(["B", "A"]);
+  });
+
+  it("sorts modified by timestamp not text", async () => {
+    wrap(
+      <DataTable
+        tableId="test_sort_date"
+        columns={folderColumns(t)}
+        rows={rows}
+        rowKey={(r) => r.path}
+      />,
+    );
+    await waitFor(() => expect(firstCells()).toEqual(["B", "A"]));
+    // Ascending modified: B (100) before A (200).
+    fireEvent.click(screen.getByText("table.modified"));
+    expect(firstCells()).toEqual(["B", "A"]);
   });
 });

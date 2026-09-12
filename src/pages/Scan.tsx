@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import type { ScanProgress, ScanReport } from "../types";
+import type { FolderEntry, ScanProgress, ScanReport } from "../types";
 import {
   cancelScan,
   getDefaultTargets,
   getLastReport,
+  getSetting,
   isTauri,
+  setSetting,
   startScan,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
 import { DataTable } from "../components/DataTable";
+import { DetailsModal } from "../components/DetailsModal";
 import { folderColumns, pathContextMenu } from "../lib/columns";
 import {
   drainLookups,
@@ -27,9 +30,14 @@ export function Scan() {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [custom, setCustom] = useState("");
   const [customTargets, setCustomTargets] = useState<string[]>([]);
+  const [privates, setPrivates] = useState<{ path: string; mode: string }[]>([]);
+  const [privPath, setPrivPath] = useState("");
+  const [privMode, setPrivMode] = useState("count");
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [running, setRunning] = useState(false);
   const [report, setReport] = useState<ScanReport | null>(null);
+  const [scope, setScope] = useState("all");
+  const [detail, setDetail] = useState<FolderEntry | null>(null);
   const unlisten = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -38,6 +46,18 @@ export function Scan() {
       setChecked(new Set(list.slice(0, 2))); // default: drive + user profile
     });
     getLastReport().then(setReport);
+    getSetting("customTargets").then((v) => {
+      try {
+        const list = v ? (JSON.parse(v) as string[]) : [];
+        if (Array.isArray(list)) setCustomTargets(list);
+      } catch { /* ignore */ }
+    });
+    getSetting("privateFolders").then((v) => {
+      try {
+        const list = v ? (JSON.parse(v) as { path: string; mode: string }[]) : [];
+        if (Array.isArray(list)) setPrivates(list);
+      } catch { /* ignore */ }
+    });
     if (isTauri) {
       listen<ScanProgress>("scan-progress", (e) => {
         setProgress(e.payload);
@@ -90,10 +110,37 @@ export function Scan() {
   const addCustom = useCallback((p: string) => {
     const v = p.trim();
     if (v && !customTargets.includes(v)) {
-      setCustomTargets((c) => [...c, v]);
+      const next = [...customTargets, v];
+      setCustomTargets(next);
+      setSetting("customTargets", JSON.stringify(next));
     }
     setCustom("");
   }, [customTargets]);
+
+  const removeCustom = useCallback((p: string) => {
+    setCustomTargets((prev) => {
+      const next = prev.filter((x) => x !== p);
+      setSetting("customTargets", JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const addPrivate = useCallback(() => {
+    const v = privPath.trim();
+    if (!v || privates.some((x) => x.path === v)) return;
+    const next = [...privates, { path: v, mode: privMode }];
+    setPrivates(next);
+    setSetting("privateFolders", JSON.stringify(next));
+    setPrivPath("");
+  }, [privPath, privMode, privates]);
+
+  const removePrivate = useCallback((p: string) => {
+    setPrivates((prev) => {
+      const next = prev.filter((x) => x.path !== p);
+      setSetting("privateFolders", JSON.stringify(next));
+      return next;
+    });
+  }, []);
 
   const browse = useCallback(async () => {
     if (!isTauri) return;
@@ -101,7 +148,42 @@ export function Scan() {
     if (typeof picked === "string") addCustom(picked);
   }, [addCustom]);
 
-  const fCols = folderColumns(t);
+  const fCols = folderColumns(t, {
+    show: ["status"],
+    hide: ["files", "folders", "confidence"],
+  });
+
+  // Scope tabs: one per scan target; custom targets get an accent tint.
+  const isCustomScope = (p: string) =>
+    customTargets.some((c) => c.replace(/[\\/]+$/, "") === p.replace(/[\\/]+$/, ""));
+  const scopeTabs = [
+    {
+      id: "all",
+      label: t("scope.all"),
+      countText: String(report?.folders.length ?? 0),
+    },
+    ...(report?.targets ?? []).map((tgt) => {
+      const clean = tgt.replace(/[\\/]+$/, "");
+      const label = tgt === clean + "\\" || /^[a-z]:\\$/i.test(tgt)
+        ? tgt
+        : clean.split(/[\\/]/).pop() || tgt;
+      const rows = (report?.folders ?? []).filter((f) =>
+        f.path.toLowerCase().startsWith(tgt.toLowerCase()),
+      );
+      return {
+        id: tgt,
+        label,
+        countText: String(rows.length),
+        custom: isCustomScope(tgt),
+      };
+    }),
+  ];
+  const scopeRows =
+    scope === "all"
+      ? (report?.folders ?? [])
+      : (report?.folders ?? []).filter((f) =>
+          f.path.toLowerCase().startsWith(scope.toLowerCase()),
+        );
   const toggle = (target: string, on: boolean) => {
     setChecked((prev) => {
       const next = new Set(prev);
@@ -183,16 +265,64 @@ export function Scan() {
         {customTargets.length > 0 && (
           <div className="panel-body" style={{ paddingTop: 0 }}>
             {customTargets.map((c) => (
-              <label className="check" key={c}>
-                <input
-                  type="checkbox"
-                  checked
-                  onChange={() =>
-                    setCustomTargets((prev) => prev.filter((x) => x !== c))
-                  }
-                />
+              <label className="check custom-target" key={c}>
+                <input type="checkbox" checked onChange={() => removeCustom(c)} />
                 <span className="mono">{c}</span>
+                <button
+                  className="btn"
+                  style={{ padding: "0 6px", fontSize: 10 }}
+                  title={t("scan.remove")}
+                  onClick={() => removeCustom(c)}
+                >
+                  ✕
+                </button>
               </label>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="panel">
+        <div className="panel-head">{t("scan.privateSection")}</div>
+        <div className="panel-body flex">
+          <input
+            className="input grow"
+            placeholder="D:\\Photos"
+            value={privPath}
+            onChange={(e) => setPrivPath(e.target.value)}
+          />
+          <select
+            className="input"
+            style={{ width: 200 }}
+            value={privMode}
+            onChange={(e) => setPrivMode(e.target.value)}
+          >
+            <option value="count">{t("scan.privateCount")}</option>
+            <option value="noscan">{t("scan.privateNoscan")}</option>
+            <option value="ignore">{t("scan.privateIgnore")}</option>
+          </select>
+          <button className="btn" onClick={addPrivate}>
+            {t("scan.add")}
+          </button>
+        </div>
+        {privates.length > 0 && (
+          <div className="panel-body" style={{ paddingTop: 0 }}>
+            {privates.map((p) => (
+              <div key={p.path} className="check" style={{ justifyContent: "space-between" }}>
+                <span>
+                  <span className="mono">{p.path}</span>
+                  <span className="muted" style={{ marginLeft: 8 }}>
+                    {t(`scan.private_${p.mode}`)}
+                  </span>
+                </span>
+                <button
+                  className="btn"
+                  style={{ padding: "0 6px", fontSize: 10 }}
+                  onClick={() => removePrivate(p.path)}
+                >
+                  ✕
+                </button>
+              </div>
             ))}
           </div>
         )}
@@ -238,11 +368,20 @@ export function Scan() {
         tableId="scan_results"
         title={t("scan.results")}
         columns={fCols}
-        rows={report?.folders ?? []}
+        tabs={scopeTabs}
+        activeTab={scope}
+        onTabChange={setScope}
+        rows={scopeRows}
         rowKey={(r) => r.path}
         tooltips={settings.tooltips}
-        contextMenu={pathContextMenu(t, fCols)}
+        contextMenu={pathContextMenu(t, fCols, { info: setDetail })}
+        onRowDblClick={setDetail}
         style={{ flex: 1 }}
+      />
+      <DetailsModal
+        entry={detail}
+        onClose={() => setDetail(null)}
+        onChanged={() => getLastReport().then(setReport)}
       />
 
       {report && report.denied_paths.length > 0 && (

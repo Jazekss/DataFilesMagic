@@ -1,7 +1,17 @@
 import { useEffect, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
-import type { DashboardData, PageId } from "../types";
-import { exportReport, fmtBytes, fmtDate, getDashboard, isTauri } from "../lib/api";
+import type { DashboardData, PageId, ScanReport } from "../types";
+import {
+  exportReport,
+  fmtBytes,
+  fmtDate,
+  getDashboard,
+  getLastReport,
+  getSetting,
+  isStructuralFolder,
+  isTauri,
+  setSetting,
+} from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
 import { TableShell } from "../components/TableShell";
@@ -12,19 +22,75 @@ import {
   pathContextMenu,
 } from "../lib/columns";
 
+const MB = 1024 * 1024;
+const GB = 1024 * MB;
+const SIZE_OPTIONS = [300, 500, 800].map((n) => n * MB).concat(
+  [1, 2, 3, 5].map((n) => n * GB),
+);
+
+/** Match a path against a scope id ("all", drive roots, well-known roots). */
+function scopeMatches(path: string, scope: string): boolean {
+  const lp = path.toLowerCase();
+  switch (scope) {
+    case "all":
+      return true;
+    case "appdata_local":
+      return lp.includes("\\appdata\\local\\");
+    case "appdata_roaming":
+      return lp.includes("\\appdata\\roaming\\");
+    case "appdata_locallow":
+      return lp.includes("\\appdata\\locallow\\");
+    case "appdata":
+      return lp.includes("\\appdata\\");
+    case "programfiles_x86":
+      return lp.includes("\\program files (x86)\\");
+    case "programfiles":
+      return lp.includes("\\program files\\");
+    case "programdata":
+      return lp.includes("\\programdata\\");
+    case "documents":
+      return lp.includes("\\documents");
+    case "downloads":
+      return lp.includes("\\downloads");
+    case "savedgames":
+      return lp.includes("\\saved games");
+    default:
+      return lp.startsWith(scope.toLowerCase()); // drive root like "c:\"
+  }
+}
+
 export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
   const { t } = useI18n();
   const { settings } = useSettings();
   const [data, setData] = useState<DashboardData | null>(null);
+  const [report, setReport] = useState<ScanReport | null>(null);
   const [exportMsg, setExportMsg] = useState("");
   const [tab, setTab] = useState<"folders" | "files" | "protected">("folders");
+  const [minSize, setMinSize] = useState(800 * MB);
+  const [scope, setScope] = useState("all");
 
   useEffect(() => {
     let live = true;
     getDashboard().then((d) => live && setData(d));
+    getLastReport().then((r) => live && setReport(r));
+    // A drive click in the top strip stores the scope here.
+    getSetting("dashScope").then((v) => {
+      if (v) {
+        setScope(v);
+        setSetting("dashScope", "");
+      }
+    });
     return () => {
       live = false;
     };
+  }, []);
+
+  // A drive click in the top strip narrows the scope while the page is open.
+  useEffect(() => {
+    const h = (e: Event) =>
+      setScope((e as CustomEvent<string>).detail || "all");
+    window.addEventListener("dfm:scope", h);
+    return () => window.removeEventListener("dfm:scope", h);
   }, []);
 
   const doExport = async (format: "txt" | "json") => {
@@ -60,22 +126,34 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
     : hasMissing
       ? "stale"
       : "done";
-  // Tab counts show "shown / total" when the list is truncated.
-  const topOf = (shown: number, total: number | undefined) =>
-    total && total > shown ? `${shown} / ${total.toLocaleString()}` : String(shown);
+  // Largest-folders hides structural containers (AppData, Program Files,
+  // drive roots...) - the children of those are what actually matter.
+  const targets = report?.targets ?? [];
+  const folderRows = (data?.top_folders ?? []).filter(
+    (f) =>
+      f.exists !== false &&
+      !isStructuralFolder(f.path, targets) &&
+      f.size_bytes >= minSize &&
+      scopeMatches(f.path, scope),
+  );
+  const fileRows = (data?.top_files ?? []).filter(
+    (f) =>
+      f.exists !== false &&
+      f.size_bytes >= Math.min(minSize, 100 * MB) &&
+      scopeMatches(f.path, scope),
+  );
+
+  // Tab counts show the displayed row count only - totals go to the info line.
   const tabs = [
     {
       id: "folders",
       label: t("dashboard.largestFolders"),
-      countText: topOf(
-        data?.top_folders.length ?? 0,
-        data?.total_folders,
-      ),
+      countText: String(folderRows.length),
     },
     {
       id: "files",
       label: t("dashboard.largestFiles"),
-      countText: topOf(data?.top_files.length ?? 0, data?.total_files),
+      countText: String(fileRows.length),
     },
     {
       id: "protected",
@@ -83,6 +161,73 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
       countText: String(data?.protected_areas.length ?? 0),
     },
   ];
+
+  const driveScopes = (data?.drives ?? []).map((d) => ({
+    id: d.mount,
+    label: d.mount,
+  }));
+  const fixedScopes = [
+    "appdata",
+    "appdata_local",
+    "appdata_roaming",
+    "appdata_locallow",
+    "programfiles",
+    "programfiles_x86",
+    "programdata",
+    "documents",
+    "downloads",
+    "savedgames",
+  ].map((id) => ({ id, label: t(`scope.${id}`) }));
+
+  const filterRow = (
+    <>
+      <label className="muted">{t("dash.sizeFrom")}</label>
+      <select
+        className="input"
+        style={{ width: 90 }}
+        value={minSize}
+        onChange={(e) => setMinSize(Number(e.target.value))}
+      >
+        {SIZE_OPTIONS.map((v) => (
+          <option key={v} value={v}>
+            {fmtBytes(v)}
+          </option>
+        ))}
+      </select>
+      <label className="muted">{t("dash.scope")}</label>
+      <select
+        className="input"
+        style={{ width: 150 }}
+        value={scope}
+        onChange={(e) => setScope(e.target.value)}
+      >
+        <option value="all">{t("scope.all")}</option>
+        {driveScopes.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.label}
+          </option>
+        ))}
+        {fixedScopes.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.label}
+          </option>
+        ))}
+      </select>
+      <span className="muted">
+        {tab === "files"
+          ? t("dash.showingFiles", {
+              shown: fileRows.length,
+              size: fmtBytes(Math.min(minSize, 100 * MB)),
+              total: (data?.total_files ?? 0).toLocaleString(),
+            })
+          : t("dash.showingFolders", {
+              shown: folderRows.length,
+              size: fmtBytes(minSize),
+              total: (data?.total_folders ?? 0).toLocaleString(),
+            })}
+      </span>
+    </>
+  );
 
   return (
     <>
@@ -154,12 +299,13 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
           activeTab={tab}
           onTabChange={(id) => setTab(id as typeof tab)}
           columns={fileCols}
-          rows={data?.top_files ?? []}
+          rows={fileRows}
           rowKey={(r) => r.path}
           tooltips={settings.tooltips}
           contextMenu={fileContextMenu(t, fileCols)}
           emptyText={t("dash.noScanView")}
           style={{ flex: 1 }}
+          info={<div className="filter-row">{filterRow}</div>}
         />
       ) : (
         <TableShell
@@ -170,7 +316,7 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
           columns={tab === "folders" ? fCols : pCols}
           rows={
             tab === "folders"
-              ? (data?.top_folders ?? [])
+              ? folderRows
               : (data?.protected_areas ?? [])
           }
           rowKey={(r) => r.path}
@@ -178,7 +324,13 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
           contextMenu={pathContextMenu(t, tab === "folders" ? fCols : pCols)}
           emptyText={t("dash.noScanView")}
           style={{ flex: 1 }}
-          info={tab === "protected" ? t("cleanup.protectedBanner") : undefined}
+          info={
+            tab === "protected" ? (
+              t("cleanup.protectedBanner")
+            ) : (
+              <div className="filter-row">{filterRow}</div>
+            )
+          }
         />
       )}
     </>
