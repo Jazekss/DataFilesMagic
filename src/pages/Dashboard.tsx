@@ -4,8 +4,7 @@ import type { DashboardData, PageId } from "../types";
 import { exportReport, fmtBytes, fmtDate, getDashboard, isTauri } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
-import { DataTable } from "../components/DataTable";
-import { RiskBadge } from "../components/RiskBadge";
+import { TableShell } from "../components/TableShell";
 import {
   fileColumns,
   fileContextMenu,
@@ -18,6 +17,7 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
   const { settings } = useSettings();
   const [data, setData] = useState<DashboardData | null>(null);
   const [exportMsg, setExportMsg] = useState("");
+  const [tab, setTab] = useState<"folders" | "files" | "protected">("folders");
 
   useEffect(() => {
     let live = true;
@@ -55,6 +55,23 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
     : hasMissing
       ? "stale"
       : "done";
+  const tabs = [
+    {
+      id: "folders",
+      label: t("dashboard.largestFolders"),
+      count: data?.top_folders.length ?? 0,
+    },
+    {
+      id: "files",
+      label: t("dashboard.largestFiles"),
+      count: data?.top_files.length ?? 0,
+    },
+    {
+      id: "protected",
+      label: t("dashboard.protectedAreas"),
+      count: data?.protected_areas.length ?? 0,
+    },
+  ];
 
   return (
     <>
@@ -104,7 +121,7 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
         </div>
         <div className="card">
           <div className="c-label">{t("dashboard.lastScan")}</div>
-          <div className="c-value" style={{ fontSize: 14 }}>
+          <div className="c-value" style={{ fontSize: 13 }}>
             {data?.last_scan_at ? fmtDate(data.last_scan_at) : "-"}
           </div>
           <div className="c-sub">
@@ -119,113 +136,42 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
 
       {exportMsg && <div className="banner">{exportMsg}</div>}
 
-      <div className="panel">
-        <div className="panel-head">{t("dashboard.drives")}</div>
-        <div className="table-wrap">
-          <table className="dtable">
-            <colgroup>
-              <col style={{ width: 80 }} />
-              <col style={{ width: 80 }} />
-              <col style={{ width: 100 }} />
-              <col style={{ width: 100 }} />
-              <col style={{ width: 100 }} />
-              <col />
-            </colgroup>
-            <thead>
-              <tr>
-                <th>{t("table.drive")}</th>
-                <th>{t("table.type")}</th>
-                <th className="num">{t("table.total")}</th>
-                <th className="num">{t("table.used")}</th>
-                <th className="num">{t("table.free")}</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {(data?.drives ?? []).map((d) => {
-                const pct = d.total_bytes
-                  ? (d.used_bytes / d.total_bytes) * 100
-                  : 0;
-                return (
-                  <tr key={d.mount}>
-                    <td>{d.name}</td>
-                    <td className="muted">{d.file_system}</td>
-                    <td className="num mono-cell">{fmtBytes(d.total_bytes)}</td>
-                    <td className="num mono-cell">{fmtBytes(d.used_bytes)}</td>
-                    <td className="num mono-cell">{fmtBytes(d.free_bytes)}</td>
-                    <td>
-                      <div className="progress">
-                        <div style={{ width: `${pct}%` }} />
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {!data?.last_scan_id && (
-        <div className="banner">{t("dashboard.noScan")}</div>
-      )}
-
-      <DataTable
-        tableId="dashboard_largest_folders"
-        title={t("dashboard.largestFolders")}
-        columns={fCols}
-        rows={data?.top_folders ?? []}
-        rowKey={(r) => r.path}
-        tooltips={settings.tooltips}
-        contextMenu={pathContextMenu(t, fCols)}
-        style={{ flex: 1 }}
-      />
-
-      <div className="split">
-        <DataTable
-          tableId="dashboard_largest_files"
-          title={t("dashboard.largestFiles")}
+      {tab === "files" ? (
+        <TableShell
+          tableId="dashboard_files"
+          title={t("dashboard.results")}
+          tabs={tabs}
+          activeTab={tab}
+          onTabChange={(id) => setTab(id as typeof tab)}
           columns={fileCols}
           rows={data?.top_files ?? []}
           rowKey={(r) => r.path}
           tooltips={settings.tooltips}
           contextMenu={fileContextMenu(t, fileCols)}
-          maxHeight={260}
-          emptyText={t("largeFiles.empty")}
+          emptyText={t("dash.noScanView")}
+          style={{ flex: 1 }}
         />
-        <div className="panel">
-          <div className="panel-head">{t("dashboard.protectedAreas")}</div>
-          <div className="table-wrap" style={{ maxHeight: 260 }}>
-            <table className="dtable">
-              <colgroup>
-                <col style={{ width: 140 }} />
-                <col />
-                <col style={{ width: 90 }} />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th>{t("table.name")}</th>
-                  <th>{t("table.path")}</th>
-                  <th>{t("table.risk")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(data?.protected_areas ?? []).map((f) => (
-                  <tr key={f.path}>
-                    <td title={f.name}>{f.name}</td>
-                    <td title={f.path}>
-                      <span className="path">{f.path}</span>
-                    </td>
-                    <td>
-                      <RiskBadge risk={f.risk} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
+      ) : (
+        <TableShell
+          tableId={tab === "folders" ? "dashboard_folders" : "dashboard_protected"}
+          title={t("dashboard.results")}
+          tabs={tabs}
+          activeTab={tab}
+          onTabChange={(id) => setTab(id as typeof tab)}
+          columns={fCols}
+          rows={
+            tab === "folders"
+              ? (data?.top_folders ?? [])
+              : (data?.protected_areas ?? [])
+          }
+          rowKey={(r) => r.path}
+          tooltips={settings.tooltips}
+          contextMenu={pathContextMenu(t, fCols)}
+          emptyText={t("dash.noScanView")}
+          style={{ flex: 1 }}
+          info={tab === "protected" ? t("cleanup.protectedBanner") : undefined}
+        />
+      )}
     </>
   );
 }

@@ -3,62 +3,71 @@ import type { ScanReport } from "../types";
 import { fmtBytes, getLastReport } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
-import { DataTable } from "../components/DataTable";
+import { TableShell } from "../components/TableShell";
 import { folderColumns, pathContextMenu } from "../lib/columns";
+
+type Tab = "green" | "ignored" | "planned";
 
 export function SafeCleanup() {
   const { t } = useI18n();
   const { settings } = useSettings();
   const [report, setReport] = useState<ScanReport | null>(null);
+  const [tab, setTab] = useState<Tab>("green");
 
   useEffect(() => {
     getLastReport().then(setReport);
   }, []);
 
+  const folders = report?.folders ?? [];
   // Hard rule: only GREEN, existing paths, never ignored, never RED/YELLOW.
-  const rows = (report?.folders ?? []).filter(
+  const green = folders.filter(
     (f) => f.risk === "green" && !f.is_ignored && f.exists !== false,
   );
-  const total = rows.reduce((s, f) => s + f.size_bytes, 0);
+  const ignored = folders.filter((f) => f.is_ignored);
+  const total = green.reduce((s, f) => s + f.size_bytes, 0);
   const cols = folderColumns(t);
+
+  const tabs = [
+    { id: "green", label: t("cleanup.tabGreen"), count: green.length },
+    { id: "ignored", label: t("cleanup.tabIgnored"), count: ignored.length },
+    { id: "planned", label: t("cleanup.tabPlanned"), count: 0 },
+  ];
+
+  const rows = tab === "green" ? green : tab === "ignored" ? ignored : [];
 
   return (
     <>
       <div className="page-head">
         <div>
           <h1>{t("cleanup.title")}</h1>
-          <div className="sub">{t("cleanup.subtitle")}</div>
-        </div>
-      </div>
-
-      <div className="cards" style={{ gridTemplateColumns: "1fr 2fr" }}>
-        <div className="card">
-          <div className="c-label">{t("cleanup.reclaimable")}</div>
-          <div className="c-value green">{fmtBytes(total)}</div>
-          <div className="c-sub">{t("cleanup.greenItems", { count: rows.length })}</div>
-        </div>
-        <div className="card" style={{ borderColor: "var(--risk-red)" }}>
-          <div className="c-label" style={{ color: "var(--risk-red)" }}>
-            {t("cleanup.protectedTitle")}
-          </div>
-          <div style={{ marginTop: 6, fontSize: 12.5, color: "var(--risk-red)", fontWeight: 600 }}>
-            {t("cleanup.protectedBanner")}
+          <div className="sub">
+            {t("cleanup.statusLine")} · {fmtBytes(total)}
           </div>
         </div>
       </div>
 
-      <div className="banner warn">{t("cleanup.planned")}</div>
-
-      <DataTable
-        tableId="safe_cleanup_candidates"
+      <TableShell
+        tableId={
+          tab === "green"
+            ? "safe_cleanup_green"
+            : tab === "ignored"
+              ? "safe_cleanup_ignored"
+              : "safe_cleanup_planned"
+        }
         title={t("cleanup.candidates")}
+        tabs={tabs}
+        activeTab={tab}
+        onTabChange={(id) => setTab(id as Tab)}
         columns={cols}
         rows={rows}
         rowKey={(r) => r.path}
         tooltips={settings.tooltips}
         contextMenu={pathContextMenu(t, cols, { placeholders: true })}
-        emptyText={t("cleanup.empty")}
+        emptyText={
+          tab === "planned" ? t("cleanup.planned") : t("cleanup.empty")
+        }
         style={{ flex: 1 }}
+        info={t("cleanup.protectedBanner")}
         headExtra={
           <button className="btn" disabled title={t("cleanup.actionDisabled")}>
             {t("cleanup.actionDisabled")}

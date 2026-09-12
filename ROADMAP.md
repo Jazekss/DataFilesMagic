@@ -1,37 +1,65 @@
 # Roadmap
 
-## v0.1 — current
+Data&Files Magic is a safe Windows system, application and game-data
+manager. v0.1 is analysis-only — nothing is deleted, moved or changed.
+Management arrives step by step, always behind explicit confirmation.
+
+## v0.1 — Analysis only (current)
 - Async folder scanning with cancel + progress
 - GREEN / YELLOW / RED classification
 - Dashboard: drives, largest folders/files, protected areas
 - Safe Cleanup candidate list (report only — no actions)
-- Installed apps (registry) + Store apps (read-only)
+- Installed apps (registry) + Windows Apps (read-only)
 - AppData pattern detection (Unreal, Unity, Ren'Py, Electron, launchers)
+- Post-scan owner attribution (install location + name match)
+- Folder Groups view + custom roots
+- Compact tabbed table UI; resizable/hideable/reorderable columns
 - Export TXT / JSON
 - en / lv / ru localization, dark/light themes, accent colors
-- Resizable + persistable table columns, context menus, tooltips
 
-## v0.2
-- Installed-app ↔ data-folder matching
-- Custom portable-app folders with deeper detection
-- Windows Apps page polish (still read-only)
-- More language packs
-- Better unknown-folder classification
+## v0.2 — Identification
+- Better app/game owner matching (offline rules database)
+- Portable apps detection
+- Steam / Epic / GOG / Vortex detection
+- Leftover detection (folders whose owning app is gone)
+- User labels; ignore / known-folder lists
 
-## v0.3
+## v0.3 — Safe actions
 - Backup saves before touching anything
 - Rename-to-`_DELETE_TEST` step
-- Delete **GREEN** items only, always with explicit confirmation
+- Clean **GREEN** cache only, always with strict confirmation
+- Restore ignored items
+- Undo log
 
-## v0.4
-- Move cache/data folders via junction
-- Restore moved folders
+## v0.4 — App cleanup helper
+- Uninstall-leftovers detection
+- After-uninstall scan: find AppData / ProgramData / Documents /
+  Saved Games remains
+- Safe leftover cleanup: GREEN directly, YELLOW only with
+  backup + confirmation, RED never touched
+- Before/after uninstall comparison
+- Undo/backup info recorded before any deletion
 
-## v0.5
-- Smart Watch Mode (background change detection)
-- Install snapshot
+## v0.5 — Move / Restore
+- Move cache/data folders to another drive
+- Junction/symlink only with explicit confirmation
+- `MovedItems` database of everything moved
+- Restore moved folders, verify links
+- Registry untouched by default
 
-## v0.6
-- Smart Install assistance
-- Optional registry metadata update (expert mode, opt-in)
-- Expert mode
+## v0.6 — Smart Install
+- Installation snapshot before installing an app
+- Detect newly created app data afterwards
+- Managed app profiles
+- Install monitoring (opt-in)
+
+## v0.7 — Expert tools
+- Optional registry metadata backup/update (expert mode, opt-in)
+- Advanced app relocation
+- Full restore plan required before any expert action
+
+## Long-term
+- Optional online folder-identity lookup (privacy-first, opt-in;
+  never sends full paths, usernames, or file lists)
+- Community language packs
+- Community cleanup/risk rules

@@ -1,0 +1,79 @@
+import { useEffect, useRef } from "react";
+
+export interface TabDef {
+  id: string;
+  label: string;
+  count?: number;
+  disabled?: boolean;
+}
+
+/**
+ * Compact underline tabs. Active tab is indicated by an accent underline
+ * only - never a button background - so its width stays identical to the
+ * inactive state and the row does not jump. Overflowing tabs scroll
+ * horizontally (mouse wheel mapped to horizontal scroll).
+ */
+export function Tabs({
+  tabs,
+  active,
+  onChange,
+}: {
+  tabs: TabDef[];
+  active: string;
+  onChange: (id: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  // Native wheel listener must be non-passive to allow preventDefault,
+  // which keeps the page from scrolling vertically while hovering tabs.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
+      el.scrollLeft += delta;
+      e.preventDefault();
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
+  const onKeyDown = (e: React.KeyboardEvent, i: number) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const next = e.key === "ArrowRight" ? i + 1 : i - 1;
+    const target = tabs[next];
+    if (target && !target.disabled) {
+      onChange(target.id);
+      (
+        ref.current?.children[next] as HTMLElement | undefined
+      )?.focus();
+    }
+    e.preventDefault();
+  };
+
+  return (
+    <div className="tabs" role="tablist" ref={ref}>
+      {tabs.map((tab, i) => (
+        <button
+          key={tab.id}
+          role="tab"
+          type="button"
+          aria-selected={active === tab.id}
+          tabIndex={active === tab.id ? 0 : -1}
+          className={
+            "tab" + (active === tab.id ? " active" : "")
+          }
+          disabled={tab.disabled}
+          onClick={() => onChange(tab.id)}
+          onKeyDown={(e) => onKeyDown(e, i)}
+        >
+          {tab.label}
+          {tab.count != null && (
+            <span className="tab-count">{tab.count}</span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}

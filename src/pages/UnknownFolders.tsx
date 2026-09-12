@@ -3,14 +3,17 @@ import type { ScanReport } from "../types";
 import { getLastReport } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
-import { DataTable } from "../components/DataTable";
+import { TableShell } from "../components/TableShell";
 import { folderColumns, pathContextMenu } from "../lib/columns";
+
+type Tab = "unknown" | "appdata" | "gamedata" | "cache" | "ignored";
 
 export function UnknownFolders() {
   const { t } = useI18n();
   const { settings } = useSettings();
   const [report, setReport] = useState<ScanReport | null>(null);
   const [notice, setNotice] = useState("");
+  const [tab, setTab] = useState<Tab>("unknown");
 
   const load = useCallback(() => {
     getLastReport().then(setReport);
@@ -19,12 +22,32 @@ export function UnknownFolders() {
   useEffect(load, [load]);
 
   const cols = folderColumns(t);
-  const rows = (report?.folders ?? []).filter(
-    (f) =>
-      f.risk !== "red" &&
-      f.exists !== false &&
-      (f.detected_type === "unknown" || (!f.owner_app && f.confidence < 50)),
-  );
+  const folders = report?.folders ?? [];
+  const live = folders.filter((f) => f.exists !== false);
+
+  const byTab: Record<Tab, typeof folders> = {
+    unknown: live.filter(
+      (f) =>
+        !f.is_ignored &&
+        f.risk !== "red" &&
+        (f.detected_type === "unknown" ||
+          (!f.owner_app && f.confidence < 50)),
+    ),
+    appdata: live.filter((f) => f.detected_type === "app_data" && !f.is_ignored),
+    gamedata: live.filter(
+      (f) => ["game_data", "saves"].includes(f.detected_type) && !f.is_ignored,
+    ),
+    cache: live.filter((f) => f.risk === "green" && !f.is_ignored),
+    ignored: folders.filter((f) => f.is_ignored),
+  };
+
+  const tabs = [
+    { id: "unknown", label: t("unknown.tabUnknown"), count: byTab.unknown.length },
+    { id: "appdata", label: t("unknown.tabAppData"), count: byTab.appdata.length },
+    { id: "gamedata", label: t("unknown.tabGameData"), count: byTab.gamedata.length },
+    { id: "cache", label: t("unknown.tabCache"), count: byTab.cache.length },
+    { id: "ignored", label: t("unknown.tabIgnored"), count: byTab.ignored.length },
+  ];
 
   return (
     <>
@@ -38,15 +61,17 @@ export function UnknownFolders() {
         </button>
       </div>
 
-      <div className="banner">{t("unknown.lookupNote")}</div>
       {notice && <div className="banner">{notice}</div>}
 
-      <DataTable
-        tableId="unknown_folders"
+      <TableShell
+        tableId={`unknown_${tab}`}
         title={t("unknown.title")}
+        tabs={tabs}
+        activeTab={tab}
+        onTabChange={(id) => setTab(id as Tab)}
         style={{ flex: 1 }}
         columns={cols}
-        rows={rows}
+        rows={byTab[tab]}
         rowKey={(r) => r.path}
         tooltips={settings.tooltips}
         contextMenu={pathContextMenu(t, cols, {
@@ -57,6 +82,7 @@ export function UnknownFolders() {
           },
         })}
         emptyText={t("unknown.empty")}
+        info={t("unknown.lookupNote")}
       />
     </>
   );

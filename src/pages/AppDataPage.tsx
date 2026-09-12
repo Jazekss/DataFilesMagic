@@ -10,7 +10,7 @@ import {
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
-import { DataTable } from "../components/DataTable";
+import { TableShell } from "../components/TableShell";
 import { folderColumns, pathContextMenu } from "../lib/columns";
 
 export function AppDataPage() {
@@ -52,9 +52,22 @@ export function AppDataPage() {
   }, [roots]);
 
   const fCols = folderColumns(t);
-  const rows = (report?.folders ?? []).filter(
+  const [tab, setTab] = useState<"local" | "roaming" | "locallow">("local");
+  const all = (report?.folders ?? []).filter(
     (f) => f.path.toLowerCase().includes("appdata") && f.exists !== false,
   );
+  const sub = (key: string) =>
+    all.filter((f) => f.parent_path.toLowerCase().replace(/[\\/]+$/, "").endsWith(`\\${key}`));
+  const byTab: Record<string, typeof all> = {
+    local: sub("local"),
+    roaming: sub("roaming"),
+    locallow: sub("locallow"),
+  };
+  const tabs = [
+    { id: "local", label: "Local", count: byTab.local.length },
+    { id: "roaming", label: "Roaming", count: byTab.roaming.length },
+    { id: "locallow", label: "LocalLow", count: byTab.locallow.length },
+  ];
 
   return (
     <>
@@ -76,8 +89,6 @@ export function AppDataPage() {
         </div>
       </div>
 
-      <div className="banner">{t("appdata.note")}</div>
-
       {running && (
         <div className="panel">
           <div className="panel-body">
@@ -91,15 +102,19 @@ export function AppDataPage() {
         </div>
       )}
 
-      <DataTable
-        tableId="appdata_results"
+      <TableShell
+        tableId={`appdata_${tab}`}
         title={t("scan.results")}
+        tabs={tabs}
+        activeTab={tab}
+        onTabChange={(id) => setTab(id as typeof tab)}
         columns={fCols}
-        rows={rows}
+        rows={byTab[tab]}
         rowKey={(r) => r.path}
         tooltips={settings.tooltips}
         contextMenu={pathContextMenu(t, fCols)}
         emptyText={t("appdata.empty")}
+        info={t("appdata.note")}
         style={{ flex: 1 }}
       />
     </>

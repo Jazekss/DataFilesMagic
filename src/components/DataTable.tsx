@@ -8,6 +8,7 @@ import React, {
 import { getColumnPrefs, resetColumnPrefs, setColumnPref } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { ContextMenu, type CtxItem, type CtxState } from "./ContextMenu";
+import { Tabs, type TabDef } from "./Tabs";
 
 export interface ColDef<T> {
   id: string;
@@ -31,20 +32,7 @@ interface ColState {
   order: number;
 }
 
-export function DataTable<T>({
-  tableId,
-  title,
-  columns,
-  rows,
-  rowKey,
-  tooltips = true,
-  contextMenu,
-  emptyText,
-  maxHeight,
-  headExtra,
-  style,
-  expandable = true,
-}: {
+export interface DataTableProps<T> {
   tableId: string;
   title?: string;
   columns: ColDef<T>[];
@@ -58,7 +46,31 @@ export function DataTable<T>({
   headExtra?: React.ReactNode;
   style?: React.CSSProperties;
   expandable?: boolean;
-}) {
+  tabs?: TabDef[];
+  activeTab?: string;
+  onTabChange?: (id: string) => void;
+  /** Small inline note shown under the tab row (not a big banner). */
+  info?: React.ReactNode;
+}
+
+export function DataTable<T>({
+  tableId,
+  title,
+  columns,
+  rows,
+  rowKey,
+  tooltips = true,
+  contextMenu,
+  emptyText,
+  maxHeight,
+  headExtra,
+  style,
+  expandable = true,
+  tabs,
+  activeTab,
+  onTabChange,
+  info,
+}: DataTableProps<T>) {
   const { t } = useI18n();
   const [prefs, setPrefs] = useState<Record<string, ColState>>({});
   const [ctx, setCtx] = useState<CtxState | null>(null);
@@ -320,6 +332,10 @@ export function DataTable<T>({
           </button>
         )}
       </div>
+      {tabs && tabs.length > 0 && activeTab != null && onTabChange && (
+        <Tabs tabs={tabs} active={activeTab} onChange={onTabChange} />
+      )}
+      {info && <div className="info-line">{info}</div>}
       <div
         ref={wrapRef}
         className="table-wrap"

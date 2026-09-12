@@ -2,12 +2,15 @@
 
 ## Goal
 
-A Windows-first desktop app that analyzes where disk space went — programs,
-games, AppData, ProgramData, Documents, Saved Games and hidden data —
-**without changing anything on the user's machine**.
+Data&Files Magic is a **safe Windows system, application and game-data
+manager**. The long-term direction includes management features — cleanup,
+save backups, folder moves with junctions, uninstall-leftovers handling and
+install snapshots (see ROADMAP.md) — always behind strict confirmation and
+undo information.
 
 v0.1 is **analysis only**: no deleting, moving, registry edits, junctions,
-uninstallers or automatic online lookups.
+uninstallers or automatic online lookups. Nothing on the user's machine is
+changed besides this app's own SQLite database and exported reports.
 
 ## Tech stack
 
@@ -22,6 +25,10 @@ Windows 11-style compact dark UI (default), light theme available.
 Layout: custom title bar → drive strip → sidebar + content → status bar.
 Sections: Dashboard, Scan, Apps & Games, AppData, Large Files,
 Unknown Folders, Folder Groups, Safe Cleanup, Settings.
+
+All table sections share one unified `TableShell`/`DataTable` system with
+optional underline `Tabs` (horizontal wheel-scroll when overflowing), an
+inline info line, and identical column behaviour everywhere.
 
 ## Scanning
 

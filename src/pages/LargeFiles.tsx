@@ -3,7 +3,7 @@ import type { ScanReport } from "../types";
 import { getLastReport } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
-import { DataTable } from "../components/DataTable";
+import { TableShell } from "../components/TableShell";
 import { fileColumns, fileContextMenu } from "../lib/columns";
 
 export function LargeFiles() {
@@ -24,7 +24,7 @@ export function LargeFiles() {
           <div className="sub">{t("largeFiles.subtitle")}</div>
         </div>
       </div>
-      <DataTable
+      <TableShell
         tableId="large_files"
         title={t("largeFiles.title")}
         style={{ flex: 1 }}
