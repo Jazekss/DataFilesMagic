@@ -1,6 +1,7 @@
 import type {
   DashboardData,
   DriveInfo,
+  FileEntry,
   FolderEntry,
   InstalledApp,
   ScanReport,
@@ -11,9 +12,9 @@ const MB = 1024 * 1024;
 const TS = 1768000000;
 
 export const demoDrives: DriveInfo[] = [
-  { name: "C:\\", mount: "C:\\", file_system: "NTFS", total_bytes: 476 * GB, used_bytes: 415 * GB, free_bytes: 61 * GB },
-  { name: "D:\\", mount: "D:\\", file_system: "NTFS", total_bytes: 1965 * GB, used_bytes: 1170 * GB, free_bytes: 795 * GB },
-  { name: "X:\\", mount: "X:\\", file_system: "NTFS", total_bytes: 931 * GB, used_bytes: 843 * GB, free_bytes: 88 * GB },
+  { name: "C:\\", mount: "C:\\", label: "System", file_system: "NTFS", is_removable: false, total_bytes: 476 * GB, used_bytes: 415 * GB, free_bytes: 61 * GB },
+  { name: "D:\\", mount: "D:\\", label: "Data", file_system: "NTFS", is_removable: false, total_bytes: 1965 * GB, used_bytes: 1170 * GB, free_bytes: 795 * GB },
+  { name: "X:\\", mount: "X:\\", label: "Projects", file_system: "NTFS", is_removable: false, total_bytes: 931 * GB, used_bytes: 843 * GB, free_bytes: 88 * GB },
 ];
 
 function folder(
@@ -42,6 +43,8 @@ function folder(
     confidence,
     is_ignored: false,
     note: risk === "red" ? "protected - deep scan skipped" : null,
+    exists: true,
+    last_verified_at: TS,
   };
 }
 
@@ -60,10 +63,10 @@ export const demoFolders: FolderEntry[] = [
   folder("WindowsApps", "C:\\Program Files\\WindowsApps", 22 * 1024, 0, 0, "protected_system", "red", null, 100),
 ];
 
-export const demoFiles = [
-  { path: "D:\\ISO\\windows11-23h2.iso", name: "windows11-23h2.iso", parent_path: "D:\\ISO", size_bytes: 6500 * MB, modified_at: TS },
-  { path: "C:\\Users\\demo\\Downloads\\gamepack.7z", name: "gamepack.7z", parent_path: "C:\\Users\\demo\\Downloads", size_bytes: 4100 * MB, modified_at: TS },
-  { path: "C:\\Users\\demo\\Videos\\capture-2026-08-02.mkv", name: "capture-2026-08-02.mkv", parent_path: "C:\\Users\\demo\\Videos", size_bytes: 3200 * MB, modified_at: TS },
+export const demoFiles: FileEntry[] = [
+  { path: "D:\\ISO\\windows11-23h2.iso", name: "windows11-23h2.iso", parent_path: "D:\\ISO", size_bytes: 6500 * MB, modified_at: TS, exists: true, last_verified_at: TS },
+  { path: "C:\\Users\\demo\\Downloads\\gamepack.7z", name: "gamepack.7z", parent_path: "C:\\Users\\demo\\Downloads", size_bytes: 4100 * MB, modified_at: TS, exists: true, last_verified_at: TS },
+  { path: "C:\\Users\\demo\\Videos\\capture-2026-08-02.mkv", name: "capture-2026-08-02.mkv", parent_path: "C:\\Users\\demo\\Videos", size_bytes: 3200 * MB, modified_at: TS, exists: true, last_verified_at: TS },
 ];
 
 export const demoTargets = [

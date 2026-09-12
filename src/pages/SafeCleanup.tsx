@@ -15,9 +15,9 @@ export function SafeCleanup() {
     getLastReport().then(setReport);
   }, []);
 
-  // Hard rule: only GREEN, never ignored-protected, never RED.
+  // Hard rule: only GREEN, existing paths, never ignored, never RED/YELLOW.
   const rows = (report?.folders ?? []).filter(
-    (f) => f.risk === "green" && !f.is_ignored,
+    (f) => f.risk === "green" && !f.is_ignored && f.exists !== false,
   );
   const total = rows.reduce((s, f) => s + f.size_bytes, 0);
   const cols = folderColumns(t);
@@ -50,13 +50,13 @@ export function SafeCleanup() {
       <div className="banner warn">{t("cleanup.planned")}</div>
 
       <DataTable
-        tableId="cleanup"
+        tableId="safe_cleanup_candidates"
         title={t("cleanup.candidates")}
         columns={cols}
         rows={rows}
         rowKey={(r) => r.path}
         tooltips={settings.tooltips}
-        contextMenu={pathContextMenu(t, cols)}
+        contextMenu={pathContextMenu(t, cols, { placeholders: true })}
         emptyText={t("cleanup.empty")}
         style={{ flex: 1 }}
         headExtra={

@@ -46,6 +46,15 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
 
   const fCols = folderColumns(t);
   const fileCols = fileColumns(t);
+  const hasMissing =
+    !!data &&
+    (data.top_folders.some((f) => !f.exists) ||
+      data.top_files.some((f) => !f.exists));
+  const scanState = !data?.last_scan_id
+    ? "none"
+    : hasMissing
+      ? "stale"
+      : "done";
 
   return (
     <>
@@ -99,9 +108,11 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
             {data?.last_scan_at ? fmtDate(data.last_scan_at) : "-"}
           </div>
           <div className="c-sub">
-            {data?.last_scan_id
-              ? `${data.denied_count} ${t("scan.denied").toLowerCase()}`
-              : "-"}
+            {scanState === "none"
+              ? t("state.noScan")
+              : scanState === "stale"
+                ? t("state.stale")
+                : t("state.done")}
           </div>
         </div>
       </div>
@@ -160,7 +171,7 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
       )}
 
       <DataTable
-        tableId="dashboard.folders"
+        tableId="dashboard_largest_folders"
         title={t("dashboard.largestFolders")}
         columns={fCols}
         rows={data?.top_folders ?? []}
@@ -172,7 +183,7 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
 
       <div className="split">
         <DataTable
-          tableId="dashboard.files"
+          tableId="dashboard_largest_files"
           title={t("dashboard.largestFiles")}
           columns={fileCols}
           rows={data?.top_files ?? []}
@@ -180,6 +191,7 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
           tooltips={settings.tooltips}
           contextMenu={fileContextMenu(t, fileCols)}
           maxHeight={260}
+          emptyText={t("largeFiles.empty")}
         />
         <div className="panel">
           <div className="panel-head">{t("dashboard.protectedAreas")}</div>

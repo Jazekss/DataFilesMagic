@@ -60,6 +60,7 @@
   "table.actions": "Действия",
   "table.empty": "Нет данных",
 
+  "ctx.copyCell": "Копировать значение ячейки",
   "ctx.copyName": "Копировать имя",
   "ctx.copyPath": "Копировать путь",
   "ctx.copyRow": "Копировать строку как текст",
@@ -71,6 +72,26 @@
   "ctx.markGame": "Пометить как игру",
   "ctx.markCache": "Пометить как кэш",
   "ctx.markSave": "Пометить как сохранения",
+
+  "colmenu.hideThis": "Скрыть \"{col}\"",
+  "colmenu.showColumns": "Показать столбцы",
+  "colmenu.resetWidth": "Сбросить ширину столбца",
+  "colmenu.resetLayout": "Сбросить макет таблицы",
+  "colmenu.confirmHide": "Скрыть важный столбец \"{col}\"?",
+
+  "act.cleanGreen": "Очистить кэш GREEN",
+  "act.renameDeleteTest": "Переименовать в _DELETE_TEST",
+  "act.backupSaves": "Резервная копия сохранений",
+  "act.restore": "Восстановить",
+  "act.markKnown": "Пометить как известное",
+
+  "state.noScan": "Сканирование ещё не выполнялось",
+  "state.running": "Сканирование выполняется",
+  "state.done": "Сканирование завершено",
+  "state.stale": "Результаты могли устареть",
+  "state.pathMissing": "Путь не найден",
+
+  "drive.free": "свободно",
 
   "scan.title": "Сканирование",
   "scan.subtitle": "Выберите, что сканировать. Только чтение - ничего не изменяется.",
@@ -108,7 +129,7 @@
 
   "largeFiles.title": "Большие файлы",
   "largeFiles.subtitle": "Файлы ≥ 50 МБ из последнего сканирования",
-  "largeFiles.empty": "Сначала запустите сканирование - большие файлы ещё не записаны.",
+  "largeFiles.empty": "Результатов сканирования пока нет. Запустите сканирование, чтобы увидеть большие файлы.",
 
   "unknown.title": "Неизвестные папки",
   "unknown.subtitle": "Папки без явного владельца",

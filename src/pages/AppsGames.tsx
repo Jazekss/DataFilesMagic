@@ -56,7 +56,7 @@ export function AppsGames() {
       </div>
 
       <DataTable
-        tableId="apps.installed"
+        tableId="apps_games"
         title={t("apps.desktop")}
         columns={cols}
         rows={apps ?? []}
@@ -69,7 +69,7 @@ export function AppsGames() {
 
       <div className="banner warn">{t("apps.storeWarning")}</div>
       <DataTable
-        tableId="apps.store"
+        tableId="apps_store"
         title={t("apps.store")}
         columns={cols}
         rows={storeApps ?? []}

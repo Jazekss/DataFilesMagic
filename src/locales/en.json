@@ -60,6 +60,7 @@
   "table.actions": "Actions",
   "table.empty": "No data",
 
+  "ctx.copyCell": "Copy cell value",
   "ctx.copyName": "Copy name",
   "ctx.copyPath": "Copy path",
   "ctx.copyRow": "Copy full row as text",
@@ -71,6 +72,26 @@
   "ctx.markGame": "Mark as game",
   "ctx.markCache": "Mark as cache",
   "ctx.markSave": "Mark as save data",
+
+  "colmenu.hideThis": "Hide \"{col}\"",
+  "colmenu.showColumns": "Show columns",
+  "colmenu.resetWidth": "Reset column width",
+  "colmenu.resetLayout": "Reset this table layout",
+  "colmenu.confirmHide": "Hide important column \"{col}\"?",
+
+  "act.cleanGreen": "Clean GREEN cache",
+  "act.renameDeleteTest": "Rename to _DELETE_TEST",
+  "act.backupSaves": "Backup saves",
+  "act.restore": "Restore",
+  "act.markKnown": "Mark as known",
+
+  "state.noScan": "No scan yet",
+  "state.running": "Scan running",
+  "state.done": "Scan completed",
+  "state.stale": "Results may be stale",
+  "state.pathMissing": "Path not found",
+
+  "drive.free": "free",
 
   "scan.title": "Scan",
   "scan.subtitle": "Choose what to scan. Read-only - nothing is modified.",
@@ -108,7 +129,7 @@
 
   "largeFiles.title": "Large Files",
   "largeFiles.subtitle": "Files ≥ 50 MB from the latest scan",
-  "largeFiles.empty": "Run a scan first - no large files recorded yet.",
+  "largeFiles.empty": "No scan results yet. Run a scan to see largest files.",
 
   "unknown.title": "Unknown Folders",
   "unknown.subtitle": "Folders without a clear owner app",

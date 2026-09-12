@@ -201,7 +201,7 @@ export function Scan() {
       )}
 
       <DataTable
-        tableId="scan.results"
+        tableId="scan_results"
         title={t("scan.results")}
         columns={fCols}
         rows={report?.folders ?? []}

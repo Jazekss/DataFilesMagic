@@ -2,9 +2,13 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DriveInfo {
+    /// Display name, e.g. "C:\".
     pub name: String,
     pub mount: String,
+    /// Volume label, when the OS provides one.
+    pub label: String,
     pub file_system: String,
+    pub is_removable: bool,
     pub total_bytes: u64,
     pub used_bytes: u64,
     pub free_bytes: u64,
@@ -25,6 +29,11 @@ pub struct FolderEntry {
     pub confidence: u8,
     pub is_ignored: bool,
     pub note: Option<String>,
+    /// Whether the path still exists (verified on load).
+    #[serde(default = "default_true")]
+    pub exists: bool,
+    #[serde(default)]
+    pub last_verified_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,6 +43,14 @@ pub struct FileEntry {
     pub parent_path: String,
     pub size_bytes: u64,
     pub modified_at: i64,
+    #[serde(default = "default_true")]
+    pub exists: bool,
+    #[serde(default)]
+    pub last_verified_at: i64,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

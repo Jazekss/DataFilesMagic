@@ -52,8 +52,8 @@ export function AppDataPage() {
   }, [roots]);
 
   const fCols = folderColumns(t);
-  const rows = (report?.folders ?? []).filter((f) =>
-    f.path.toLowerCase().includes("appdata"),
+  const rows = (report?.folders ?? []).filter(
+    (f) => f.path.toLowerCase().includes("appdata") && f.exists !== false,
   );
 
   return (
@@ -92,7 +92,7 @@ export function AppDataPage() {
       )}
 
       <DataTable
-        tableId="appdata.results"
+        tableId="appdata_results"
         title={t("scan.results")}
         columns={fCols}
         rows={rows}

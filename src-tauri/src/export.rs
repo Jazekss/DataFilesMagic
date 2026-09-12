@@ -83,6 +83,8 @@ mod tests {
                 confidence: 85,
                 is_ignored: false,
                 note: None,
+                exists: true,
+                last_verified_at: 1,
             }],
             files: vec![FileEntry {
                 path: r"C:\a\b.bin".into(),
@@ -90,6 +92,8 @@ mod tests {
                 parent_path: r"C:\a".into(),
                 size_bytes: 60 * 1024 * 1024,
                 modified_at: 1,
+                exists: true,
+                last_verified_at: 1,
             }],
             denied_paths: vec![r"C:\denied".into()],
         }

@@ -103,7 +103,7 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT,
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
-CREATE TABLE IF NOT EXISTS settings_table_columns (
+CREATE TABLE IF NOT EXISTS table_layouts (
     table_id TEXT NOT NULL,
     column_id TEXT NOT NULL,
     width INTEGER,
@@ -158,7 +158,7 @@ impl Db {
         let conn = self.conn.lock();
         let mut stmt = match conn.prepare(
             "SELECT table_id, column_id, width, visible, order_index
-             FROM settings_table_columns WHERE table_id = ?1",
+             FROM table_layouts WHERE table_id = ?1",
         ) {
             Ok(s) => s,
             Err(_) => return Vec::new(),
@@ -187,12 +187,12 @@ impl Db {
         let conn = self.conn.lock();
         // Upsert preserving fields not provided.
         let _ = conn.execute(
-            "INSERT INTO settings_table_columns (table_id, column_id, width, visible, order_index, updated_at)
+            "INSERT INTO table_layouts (table_id, column_id, width, visible, order_index, updated_at)
              VALUES (?1, ?2, ?3, COALESCE(?4, 1), COALESCE(?5, 0), datetime('now'))
              ON CONFLICT(table_id, column_id) DO UPDATE SET
-                width = COALESCE(excluded.width, settings_table_columns.width),
-                visible = COALESCE(?4, settings_table_columns.visible),
-                order_index = COALESCE(?5, settings_table_columns.order_index),
+                width = COALESCE(excluded.width, table_layouts.width),
+                visible = COALESCE(?4, table_layouts.visible),
+                order_index = COALESCE(?5, table_layouts.order_index),
                 updated_at = datetime('now')",
             params![
                 table_id,
@@ -207,14 +207,14 @@ impl Db {
     pub fn reset_column_prefs(&self, table_id: &str) {
         let conn = self.conn.lock();
         let _ = conn.execute(
-            "DELETE FROM settings_table_columns WHERE table_id = ?1",
+            "DELETE FROM table_layouts WHERE table_id = ?1",
             params![table_id],
         );
     }
 
     pub fn reset_all_column_prefs(&self) {
         let conn = self.conn.lock();
-        let _ = conn.execute("DELETE FROM settings_table_columns", []);
+        let _ = conn.execute("DELETE FROM table_layouts", []);
     }
 
     pub fn set_ignored(&self, path: &str, ignored: bool) {

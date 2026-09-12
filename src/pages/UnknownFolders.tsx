@@ -22,6 +22,7 @@ export function UnknownFolders() {
   const rows = (report?.folders ?? []).filter(
     (f) =>
       f.risk !== "red" &&
+      f.exists !== false &&
       (f.detected_type === "unknown" || (!f.owner_app && f.confidence < 50)),
   );
 
@@ -41,7 +42,7 @@ export function UnknownFolders() {
       {notice && <div className="banner">{notice}</div>}
 
       <DataTable
-        tableId="unknown"
+        tableId="unknown_folders"
         title={t("unknown.title")}
         style={{ flex: 1 }}
         columns={cols}

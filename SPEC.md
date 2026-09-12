@@ -55,17 +55,20 @@ action.
 
 ## Tables
 
-All large tables: resizable columns, column show/hide menu, persisted
-width/visibility/order in `settings_table_columns`, horizontal + vertical
-scroll, sticky header, ellipsis + full-text tooltip, right-click context
-menu (copy name/path/row/parent, open folder, mark as ignored).
+All large tables: resizable columns with visible header separators and
+resize handles, column drag-to-reorder, header right-click menu
+(Hide / Show columns / Reset width / Reset layout), persisted
+width/visibility/order in `table_layouts`, horizontal + vertical scroll,
+sticky header, sticky right-hand Risk column, ellipsis + full-text tooltip,
+row/cell right-click context menu (copy cell/name/path/parent/row,
+open folder, mark as ignored).
 
 ## Storage
 
 SQLite at `<app-data>/datafiles_magic.db`. Tables: `scan_targets`,
 `scan_results`, `known_apps`, `known_folders`, `ignored_paths`,
 `cleanup_rules`, `risk_rules`, `user_labels`, `backups`,
-`app_registry_entries`, `settings`, `settings_table_columns`.
+`app_registry_entries`, `settings`, `table_layouts`.
 
 ## Localization
 

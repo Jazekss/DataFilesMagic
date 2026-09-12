@@ -33,7 +33,9 @@ pub fn mock_drives() -> Vec<DriveInfo> {
         DriveInfo {
             name: "C:\\".into(),
             mount: "C:\\".into(),
+            label: "System".into(),
             file_system: "NTFS".into(),
+            is_removable: false,
             total_bytes: 476 * GB,
             used_bytes: 415 * GB,
             free_bytes: 61 * GB,
@@ -41,7 +43,9 @@ pub fn mock_drives() -> Vec<DriveInfo> {
         DriveInfo {
             name: "D:\\".into(),
             mount: "D:\\".into(),
+            label: "Data".into(),
             file_system: "NTFS".into(),
+            is_removable: false,
             total_bytes: 1965 * GB,
             used_bytes: 1170 * GB,
             free_bytes: 795 * GB,
@@ -49,7 +53,9 @@ pub fn mock_drives() -> Vec<DriveInfo> {
         DriveInfo {
             name: "X:\\".into(),
             mount: "X:\\".into(),
+            label: "Projects".into(),
             file_system: "NTFS".into(),
+            is_removable: false,
             total_bytes: 931 * GB,
             used_bytes: 843 * GB,
             free_bytes: 88 * GB,
@@ -90,6 +96,8 @@ fn folder(
         confidence: conf,
         is_ignored: false,
         note: None,
+        exists: true,
+        last_verified_at: 1_756_000_000,
     }
 }
 
@@ -235,6 +243,8 @@ pub fn mock_report() -> ScanReport {
             parent_path: r"D:\ISO".into(),
             size_bytes: 6500 * MB,
             modified_at: 1_756_000_000,
+            exists: true,
+            last_verified_at: 1_756_000_000,
         },
         FileEntry {
             path: r"C:\Users\demo\Downloads\gamepack.7z".into(),
@@ -242,6 +252,8 @@ pub fn mock_report() -> ScanReport {
             parent_path: r"C:\Users\demo\Downloads".into(),
             size_bytes: 4100 * MB,
             modified_at: 1_756_000_000,
+            exists: true,
+            last_verified_at: 1_756_000_000,
         },
         FileEntry {
             path: r"C:\Users\demo\Videos\capture-2026-08-02.mkv".into(),
@@ -249,6 +261,8 @@ pub fn mock_report() -> ScanReport {
             parent_path: r"C:\Users\demo\Videos".into(),
             size_bytes: 3200 * MB,
             modified_at: 1_756_000_000,
+            exists: true,
+            last_verified_at: 1_756_000_000,
         },
     ];
     ScanReport {

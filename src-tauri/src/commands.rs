@@ -140,8 +140,13 @@ pub fn get_scan_status(state: State<AppState>) -> Option<ScanProgress> {
 
 #[tauri::command]
 pub fn get_last_report(state: State<AppState>) -> Option<ScanReport> {
-    let cached = state.last.lock().clone();
-    if cached.is_some() {
+    let mut cached = state.last.lock().clone();
+    if let Some(r) = cached.as_mut() {
+        // On Windows, re-verify that reported paths still exist so stale
+        // entries are flagged instead of presented as fresh results.
+        if platform::is_windows() {
+            scanner::verify_report(r);
+        }
         return cached;
     }
     // Nothing scanned this session: on non-Windows hosts serve the mock
@@ -155,7 +160,12 @@ pub fn get_last_report(state: State<AppState>) -> Option<ScanReport> {
 #[tauri::command]
 pub fn get_dashboard(state: State<AppState>) -> DashboardData {
     let drives = get_drives(state.clone());
-    let last = state.last.lock().clone();
+    let mut last = state.last.lock().clone();
+    if let Some(r) = last.as_mut() {
+        if platform::is_windows() {
+            scanner::verify_report(r);
+        }
+    }
 
     let mut data = DashboardData {
         drives,

@@ -146,6 +146,8 @@ fn collect_large_files(
                             parent_path: parent_string(&path),
                             size_bytes: meta.len(),
                             modified_at: meta.modified().map(unix_secs).unwrap_or(0),
+                            exists: true,
+                            last_verified_at: 0,
                         });
                     }
                 }
@@ -219,6 +221,8 @@ pub fn run_scan(
                 confidence: c.confidence,
                 is_ignored: false,
                 note: Some("protected - deep scan skipped".to_string()),
+                exists: true,
+                last_verified_at: 0,
             });
             continue;
         }
@@ -230,6 +234,8 @@ pub fn run_scan(
                     parent_path: parent_string(&root),
                     size_bytes: meta.len(),
                     modified_at: meta.modified().map(unix_secs).unwrap_or(0),
+                    exists: true,
+                    last_verified_at: 0,
                 });
             }
             continue;
@@ -266,6 +272,8 @@ pub fn run_scan(
                             parent_path: parent_string(&path),
                             size_bytes: meta.len(),
                             modified_at: meta.modified().map(unix_secs).unwrap_or(0),
+                            exists: true,
+                            last_verified_at: 0,
                         });
                     }
                 }
@@ -305,6 +313,8 @@ pub fn run_scan(
                             confidence: c.confidence,
                             is_ignored: false,
                             note: None,
+                            exists: true,
+                            last_verified_at: 0,
                         });
                     }
                 }
@@ -325,6 +335,8 @@ pub fn run_scan(
                                 confidence: c.confidence,
                                 is_ignored: false,
                                 note: Some("protected - deep scan skipped".to_string()),
+                                exists: true,
+                                last_verified_at: 0,
                             });
                         }
                     } else {
@@ -344,6 +356,12 @@ pub fn run_scan(
     report.cancelled = cancel.load(Ordering::Relaxed);
     report.finished_at = unix_secs(SystemTime::now());
     report.denied_paths = denied;
+    for f in &mut report.folders {
+        f.last_verified_at = report.finished_at;
+    }
+    for f in &mut report.files {
+        f.last_verified_at = report.finished_at;
+    }
     report
         .folders
         .sort_by_key(|f| std::cmp::Reverse(f.size_bytes));
@@ -352,6 +370,24 @@ pub fn run_scan(
         .sort_by_key(|f| std::cmp::Reverse(f.size_bytes));
     report.files.truncate(MAX_FILE_ENTRIES);
     report
+}
+
+/// Re-checks that every entry path still exists. Entries that vanished get
+/// `exists = false` and `note = "Path not found"` instead of disappearing.
+pub fn verify_report(report: &mut ScanReport) {
+    let now = unix_secs(SystemTime::now());
+    for f in &mut report.folders {
+        let exists = Path::new(&f.path).exists();
+        f.exists = exists;
+        f.last_verified_at = now;
+        if !exists && f.note.is_none() {
+            f.note = Some("Path not found".to_string());
+        }
+    }
+    for f in &mut report.files {
+        f.exists = Path::new(&f.path).exists();
+        f.last_verified_at = now;
+    }
 }
 
 #[cfg(test)]

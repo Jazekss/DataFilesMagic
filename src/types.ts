@@ -1,7 +1,9 @@
 export interface DriveInfo {
   name: string;
   mount: string;
+  label: string;
   file_system: string;
+  is_removable: boolean;
   total_bytes: number;
   used_bytes: number;
   free_bytes: number;
@@ -21,6 +23,8 @@ export interface FolderEntry {
   confidence: number;
   is_ignored: boolean;
   note: string | null;
+  exists: boolean;
+  last_verified_at: number;
 }
 
 export interface FileEntry {
@@ -29,6 +33,8 @@ export interface FileEntry {
   parent_path: string;
   size_bytes: number;
   modified_at: number;
+  exists: boolean;
+  last_verified_at: number;
 }
 
 export interface ScanReport {

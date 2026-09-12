@@ -25,7 +25,7 @@ export function LargeFiles() {
         </div>
       </div>
       <DataTable
-        tableId="largefiles"
+        tableId="large_files"
         title={t("largeFiles.title")}
         style={{ flex: 1 }}
         columns={cols}

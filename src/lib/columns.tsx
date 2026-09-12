@@ -1,7 +1,15 @@
 import type { ColDef } from "../components/DataTable";
 import type { CtxItem } from "../components/ContextMenu";
 import type { FileEntry, FolderEntry, InstalledApp } from "../types";
-import { fmtBytes, fmtDate, isTauri, openPath, parentOf, setIgnored, setUserLabel } from "./api";
+import {
+  fmtBytes,
+  fmtDate,
+  isTauri,
+  openPath,
+  parentOf,
+  setIgnored,
+  setUserLabel,
+} from "./api";
 import { RiskBadge } from "../components/RiskBadge";
 import type { TFunction } from "./types";
 
@@ -13,44 +21,73 @@ export function copyText(text: string) {
   }
 }
 
-function rowText(cols: ColDef<unknown>[], row: unknown): string {
-  return cols
-    .map((c) => (c.value ? c.value(row) : ""))
-    .join("\t");
+function rowText<T>(cols: ColDef<T>[], row: T): string {
+  return cols.map((c) => (c.value ? c.value(row) : "")).join("\t");
 }
 
-/** Standard right-click menu for filesystem-path rows. */
-export function pathContextMenu<T extends { path: string; name: string; is_ignored?: boolean }>(
+/** Standard right-click menu for rows that represent a filesystem path. */
+export function pathContextMenu<T extends { path: string; name: string; is_ignored?: boolean; exists?: boolean }>(
   t: TFunction,
   cols: ColDef<T>[],
   opts?: {
     labels?: boolean;
+    placeholders?: boolean;
     onChanged?: () => void;
   },
-): (row: T) => CtxItem[] {
-  return (row) => {
-    const items: CtxItem[] = [
-      { label: t("ctx.copyName"), onClick: () => copyText(row.name) },
-      { label: t("ctx.copyPath"), onClick: () => copyText(row.path) },
-      {
-        label: t("ctx.copyRow"),
-        onClick: () => copyText(rowText(cols as ColDef<unknown>[], row)),
-      },
-      {
+): (row: T, columnId: string | null) => CtxItem[] {
+  return (row, columnId) => {
+    const clickedCol = columnId
+      ? cols.find((c) => c.id === columnId)
+      : undefined;
+    const cellValue = clickedCol?.value ? clickedCol.value(row) : null;
+    const onPath = columnId === "path";
+
+    const items: CtxItem[] = [];
+
+    if (cellValue && !onPath) {
+      items.push({
+        label: t("ctx.copyCell"),
+        onClick: () => copyText(cellValue),
+      });
+    }
+    items.push({ label: t("ctx.copyName"), onClick: () => copyText(row.name) });
+    items.push({
+      label: t("ctx.copyPath"),
+      onClick: () => copyText(row.path),
+    });
+    if (onPath || columnId === "name") {
+      items.push({
         label: t("ctx.copyParent"),
         onClick: () => copyText(parentOf(row.path)),
-      },
-      { separator: true },
-      {
+      });
+      items.push({
         label: t("ctx.openFolder"),
-        disabled: !isTauri,
+        disabled: !isTauri || row.exists === false,
         onClick: () => openPath(row.path),
-      },
-      {
-        label: row.is_ignored ? t("ctx.unignore") : t("ctx.markIgnored"),
-        onClick: () => setIgnored(row.path, !row.is_ignored).then(opts?.onChanged),
-      },
-    ];
+      });
+    }
+    items.push({
+      label: t("ctx.copyRow"),
+      onClick: () => copyText(rowText(cols, row)),
+    });
+    if (!onPath && columnId !== "name") {
+      items.push({ separator: true });
+      items.push({
+        label: t("ctx.copyParent"),
+        onClick: () => copyText(parentOf(row.path)),
+      });
+      items.push({
+        label: t("ctx.openFolder"),
+        disabled: !isTauri || row.exists === false,
+        onClick: () => openPath(row.path),
+      });
+    }
+    items.push({ separator: true });
+    items.push({
+      label: row.is_ignored ? t("ctx.unignore") : t("ctx.markIgnored"),
+      onClick: () => setIgnored(row.path, !row.is_ignored).then(opts?.onChanged),
+    });
+
     if (opts?.labels) {
       items.push(
         { separator: true },
@@ -73,6 +110,17 @@ export function pathContextMenu<T extends { path: string; name: string; is_ignor
         },
       );
     }
+
+    if (opts?.placeholders) {
+      // Future management actions - visible but disabled in v0.1.
+      items.push(
+        { separator: true },
+        { label: t("act.cleanGreen") + " · v0.3", disabled: true },
+        { label: t("act.renameDeleteTest") + " · v0.3", disabled: true },
+        { label: t("act.backupSaves") + " · v0.3", disabled: true },
+        { label: t("act.restore") + " · v0.4", disabled: true },
+      );
+    }
     return items;
   };
 }
@@ -82,21 +130,32 @@ export function folderColumns(t: TFunction): ColDef<FolderEntry>[] {
     {
       id: "name",
       title: t("table.name"),
-      width: 170,
+      width: 180,
+      required: true,
       value: (r) => r.name,
+      render: (r) =>
+        r.exists === false ? (
+          <span className="stale" title={t("state.pathMissing")}>
+            {r.name} · {t("state.pathMissing")}
+          </span>
+        ) : (
+          r.name
+        ),
     },
     {
       id: "path",
       title: t("table.path"),
       width: 420,
+      required: true,
       value: (r) => r.path,
       render: (r) => <span className="path">{r.path}</span>,
     },
     {
       id: "size",
       title: t("table.size"),
-      width: 90,
+      width: 110,
       num: true,
+      required: true,
       value: (r) => fmtBytes(r.size_bytes),
       render: (r) => <span className="mono">{fmtBytes(r.size_bytes)}</span>,
     },
@@ -110,7 +169,7 @@ export function folderColumns(t: TFunction): ColDef<FolderEntry>[] {
     {
       id: "files",
       title: t("table.files"),
-      width: 70,
+      width: 80,
       num: true,
       defaultVisible: false,
       value: (r) => String(r.file_count),
@@ -118,7 +177,7 @@ export function folderColumns(t: TFunction): ColDef<FolderEntry>[] {
     {
       id: "folders",
       title: t("table.folders"),
-      width: 70,
+      width: 80,
       num: true,
       defaultVisible: false,
       value: (r) => String(r.folder_count),
@@ -126,28 +185,31 @@ export function folderColumns(t: TFunction): ColDef<FolderEntry>[] {
     {
       id: "type",
       title: t("table.type"),
-      width: 120,
+      width: 150,
       value: (r) => r.detected_type,
       render: (r) => <span className="muted">{r.detected_type}</span>,
     },
     {
       id: "owner",
       title: t("table.ownerApp"),
-      width: 150,
+      width: 180,
       value: (r) => r.owner_app ?? "-",
       render: (r) => r.owner_app ?? <span className="muted">-</span>,
     },
     {
       id: "confidence",
       title: t("table.confidence"),
-      width: 90,
+      width: 100,
       num: true,
+      defaultVisible: false,
       value: (r) => `${r.confidence}%`,
     },
     {
       id: "risk",
       title: t("table.risk"),
-      width: 80,
+      width: 90,
+      required: true,
+      stickyRight: true,
       value: (r) => r.risk.toUpperCase(),
       render: (r) => <RiskBadge risk={r.risk} />,
     },
@@ -160,20 +222,31 @@ export function fileColumns(t: TFunction): ColDef<FileEntry>[] {
       id: "name",
       title: t("table.name"),
       width: 200,
+      required: true,
       value: (r) => r.name,
+      render: (r) =>
+        r.exists === false ? (
+          <span className="stale" title={t("state.pathMissing")}>
+            {r.name} · {t("state.pathMissing")}
+          </span>
+        ) : (
+          r.name
+        ),
     },
     {
       id: "path",
       title: t("table.path"),
-      width: 430,
+      width: 420,
+      required: true,
       value: (r) => r.path,
       render: (r) => <span className="path">{r.path}</span>,
     },
     {
       id: "size",
       title: t("table.size"),
-      width: 100,
+      width: 110,
       num: true,
+      required: true,
       value: (r) => fmtBytes(r.size_bytes),
       render: (r) => <span className="mono">{fmtBytes(r.size_bytes)}</span>,
     },
@@ -187,33 +260,53 @@ export function fileColumns(t: TFunction): ColDef<FileEntry>[] {
   ];
 }
 
-export function fileContextMenu<T extends FileEntry>(
+export function fileContextMenu(
   t: TFunction,
-  cols: ColDef<T>[],
-): (row: T) => CtxItem[] {
-  return (row) => [
-    { label: t("ctx.copyName"), onClick: () => copyText(row.name) },
-    { label: t("ctx.copyPath"), onClick: () => copyText(row.path) },
-    {
-      label: t("ctx.copyRow"),
-      onClick: () => copyText(rowText(cols as ColDef<unknown>[], row)),
-    },
-    {
-      label: t("ctx.copyParent"),
-      onClick: () => copyText(parentOf(row.path)),
-    },
-    { separator: true },
-    {
-      label: t("ctx.openFolder"),
-      disabled: !isTauri,
-      onClick: () => openPath(parentOf(row.path)),
-    },
-  ];
+  cols: ColDef<FileEntry>[],
+): (row: FileEntry, columnId: string | null) => CtxItem[] {
+  return (row, columnId) => {
+    const clickedCol = columnId
+      ? cols.find((c) => c.id === columnId)
+      : undefined;
+    const cellValue = clickedCol?.value ? clickedCol.value(row) : null;
+    const items: CtxItem[] = [];
+    if (cellValue && columnId !== "path") {
+      items.push({
+        label: t("ctx.copyCell"),
+        onClick: () => copyText(cellValue),
+      });
+    }
+    items.push(
+      { label: t("ctx.copyName"), onClick: () => copyText(row.name) },
+      { label: t("ctx.copyPath"), onClick: () => copyText(row.path) },
+      {
+        label: t("ctx.copyParent"),
+        onClick: () => copyText(parentOf(row.path)),
+      },
+      {
+        label: t("ctx.copyRow"),
+        onClick: () => copyText(rowText(cols, row)),
+      },
+      { separator: true },
+      {
+        label: t("ctx.openFolder"),
+        disabled: !isTauri || row.exists === false,
+        onClick: () => openPath(parentOf(row.path)),
+      },
+    );
+    return items;
+  };
 }
 
 export function appColumns(t: TFunction): ColDef<InstalledApp>[] {
   return [
-    { id: "name", title: t("table.name"), width: 190, value: (r) => r.name },
+    {
+      id: "name",
+      title: t("table.name"),
+      width: 180,
+      required: true,
+      value: (r) => r.name,
+    },
     {
       id: "publisher",
       title: t("table.publisher"),
@@ -230,9 +323,10 @@ export function appColumns(t: TFunction): ColDef<InstalledApp>[] {
     {
       id: "size",
       title: t("table.estimatedSize"),
-      width: 90,
+      width: 110,
       num: true,
-      value: (r) => (r.estimated_size_bytes ? fmtBytes(r.estimated_size_bytes) : "-"),
+      value: (r) =>
+        r.estimated_size_bytes ? fmtBytes(r.estimated_size_bytes) : "-",
       render: (r) =>
         r.estimated_size_bytes ? (
           <span className="mono">{fmtBytes(r.estimated_size_bytes)}</span>
@@ -245,9 +339,7 @@ export function appColumns(t: TFunction): ColDef<InstalledApp>[] {
       title: t("table.installLocation"),
       width: 300,
       value: (r) => r.install_location ?? "-",
-      render: (r) => (
-        <span className="path">{r.install_location ?? "-"}</span>
-      ),
+      render: (r) => <span className="path">{r.install_location ?? "-"}</span>,
     },
     {
       id: "uninstall",
@@ -255,9 +347,7 @@ export function appColumns(t: TFunction): ColDef<InstalledApp>[] {
       width: 260,
       defaultVisible: false,
       value: (r) => r.uninstall_command ?? "-",
-      render: (r) => (
-        <span className="path">{r.uninstall_command ?? "-"}</span>
-      ),
+      render: (r) => <span className="path">{r.uninstall_command ?? "-"}</span>,
     },
     {
       id: "regkey",
