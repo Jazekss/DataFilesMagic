@@ -51,7 +51,10 @@ export function AppDataPage() {
     }
   }, [roots]);
 
-  const fCols = folderColumns(t);
+  const fCols = folderColumns(t, {
+    show: ["status"],
+    hide: ["files", "folders", "confidence"],
+  });
   const [tab, setTab] = useState<"local" | "roaming" | "locallow">("local");
   const all = (report?.folders ?? []).filter(
     (f) => f.path.toLowerCase().includes("appdata") && f.exists !== false,
@@ -104,7 +107,6 @@ export function AppDataPage() {
 
       <TableShell
         tableId={`appdata_${tab}`}
-        title={t("scan.results")}
         tabs={tabs}
         activeTab={tab}
         onTabChange={(id) => setTab(id as typeof tab)}

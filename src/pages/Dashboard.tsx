@@ -44,7 +44,12 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
     }
   };
 
-  const fCols = folderColumns(t);
+  const fCols = folderColumns(t, {
+    hide: ["type", "files", "folders", "confidence"],
+  });
+  const pCols = folderColumns(t, {
+    hide: ["modified", "files", "folders", "owner", "confidence"],
+  });
   const fileCols = fileColumns(t);
   const hasMissing =
     !!data &&
@@ -55,21 +60,27 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
     : hasMissing
       ? "stale"
       : "done";
+  // Tab counts show "shown / total" when the list is truncated.
+  const topOf = (shown: number, total: number | undefined) =>
+    total && total > shown ? `${shown} / ${total.toLocaleString()}` : String(shown);
   const tabs = [
     {
       id: "folders",
       label: t("dashboard.largestFolders"),
-      count: data?.top_folders.length ?? 0,
+      countText: topOf(
+        data?.top_folders.length ?? 0,
+        data?.total_folders,
+      ),
     },
     {
       id: "files",
       label: t("dashboard.largestFiles"),
-      count: data?.top_files.length ?? 0,
+      countText: topOf(data?.top_files.length ?? 0, data?.total_files),
     },
     {
       id: "protected",
       label: t("dashboard.protectedAreas"),
-      count: data?.protected_areas.length ?? 0,
+      countText: String(data?.protected_areas.length ?? 0),
     },
   ];
 
@@ -139,7 +150,6 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
       {tab === "files" ? (
         <TableShell
           tableId="dashboard_files"
-          title={t("dashboard.results")}
           tabs={tabs}
           activeTab={tab}
           onTabChange={(id) => setTab(id as typeof tab)}
@@ -154,11 +164,10 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
       ) : (
         <TableShell
           tableId={tab === "folders" ? "dashboard_folders" : "dashboard_protected"}
-          title={t("dashboard.results")}
           tabs={tabs}
           activeTab={tab}
           onTabChange={(id) => setTab(id as typeof tab)}
-          columns={fCols}
+          columns={tab === "folders" ? fCols : pCols}
           rows={
             tab === "folders"
               ? (data?.top_folders ?? [])
@@ -166,7 +175,7 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
           }
           rowKey={(r) => r.path}
           tooltips={settings.tooltips}
-          contextMenu={pathContextMenu(t, fCols)}
+          contextMenu={pathContextMenu(t, tab === "folders" ? fCols : pCols)}
           emptyText={t("dash.noScanView")}
           style={{ flex: 1 }}
           info={tab === "protected" ? t("cleanup.protectedBanner") : undefined}

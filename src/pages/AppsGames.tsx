@@ -93,22 +93,37 @@ export function AppsGames() {
   const gameRows = folders.filter(
     (f) =>
       f.exists !== false &&
-      ["game_data", "saves"].includes(f.detected_type),
+      (f.detected_type.includes("game") || f.detected_type.includes("save")),
   );
-  // Leftovers: folders that look like app/game data but have no installed
-  // owner app (e.g. stale AppData dirs after uninstall).
+  // Leftovers: folders that look like app/game data but have NO owner -
+  // anything attributed to an installed/store/portable app or a known
+  // game is excluded by definition.
   const leftoverRows = folders.filter(
     (f) =>
       f.exists !== false &&
       !f.owner_app &&
       !f.is_ignored &&
-      ["app_data", "game_data", "saves", "unknown"].includes(f.detected_type) &&
+      (["app_data", "unknown", "portable_app"].includes(f.detected_type) ||
+        f.detected_type.includes("game") ||
+        f.detected_type.includes("save")) &&
       /appdata|programdata/i.test(f.path),
   );
-  const portableRows = portable.map(portableEntry);
+  // Portable roots: merge with real scan entries when already scanned.
+  const byPath = new Map(folders.map((f) => [f.path.toLowerCase(), f]));
+  const portableRows = portable.map(
+    (p) => byPath.get(p.replace(/[\\/]+$/, "").toLowerCase()) ?? portableEntry(p),
+  );
 
   const aCols = appColumns(t);
-  const fCols = folderColumns(t);
+  const aStoreCols = appColumns(t, { showKind: true });
+  const fCols = folderColumns(t, {
+    hide: ["files", "folders", "confidence"],
+  });
+  const lCols = folderColumns(t, {
+    hide: ["files", "folders", "confidence"],
+    show: ["status"],
+    leftover: true,
+  });
   const appMenu = (row: InstalledApp): CtxItem[] => [
     { label: t("ctx.copyName"), onClick: () => copyText(row.name) },
     {
@@ -147,7 +162,6 @@ export function AppsGames() {
   );
 
   const shellBase = {
-    title: t("apps.title"),
     tabs,
     activeTab: tab,
     onTabChange: (id: string) => setTab(id as Tab),
@@ -155,12 +169,22 @@ export function AppsGames() {
     style: { flex: 1 },
   };
 
+  const summary = t("apps.summary", {
+    installed: apps?.length ?? 0,
+    store: storeApps?.length ?? 0,
+    games: gameRows.length,
+    portable: portableRows.length,
+    leftovers: leftoverRows.length,
+  });
+
   return (
     <>
       <div className="page-head">
         <div>
           <h1>{t("apps.title")}</h1>
-          <div className="sub">{t("apps.subtitle")}</div>
+          <div className="sub">
+            {t("apps.subtitle")} · {summary}
+          </div>
         </div>
       </div>
 
@@ -179,7 +203,7 @@ export function AppsGames() {
         <TableShell
           {...shellBase}
           tableId="apps_windows"
-          columns={aCols}
+          columns={aStoreCols}
           rows={storeApps ?? []}
           rowKey={(r) => r.name}
           contextMenu={appMenu}
@@ -214,10 +238,10 @@ export function AppsGames() {
         <TableShell
           {...shellBase}
           tableId="apps_leftovers"
-          columns={fCols}
+          columns={lCols}
           rows={leftoverRows}
           rowKey={(r) => r.path}
-          contextMenu={pathContextMenu(t, fCols, { labels: true })}
+          contextMenu={pathContextMenu(t, lCols, { labels: true })}
           emptyText={t("apps.leftoversEmpty")}
         />
       )}

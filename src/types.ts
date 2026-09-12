@@ -20,6 +20,8 @@ export interface FolderEntry {
   detected_type: string;
   risk: "green" | "yellow" | "red" | string;
   owner_app: string | null;
+  /** How the owner was determined (rules/install_location/store/etc). */
+  owner_source?: string | null;
   confidence: number;
   is_ignored: boolean;
   note: string | null;
@@ -33,6 +35,10 @@ export interface FileEntry {
   parent_path: string;
   size_bytes: number;
   modified_at: number;
+  /** Owner/type/risk inherited from the parent directory. */
+  owner_app?: string | null;
+  detected_type?: string;
+  risk?: string;
   exists: boolean;
   last_verified_at: number;
 }
@@ -45,6 +51,9 @@ export interface ScanReport {
   targets: string[];
   folders: FolderEntry[];
   files: FileEntry[];
+  /** Totals seen during the scan (lists may be truncated). */
+  dirs_scanned?: number;
+  files_seen?: number;
   denied_paths: string[];
 }
 
@@ -98,6 +107,8 @@ export interface DashboardData {
   top_files: FileEntry[];
   protected_areas: FolderEntry[];
   denied_count: number;
+  total_folders?: number;
+  total_files?: number;
 }
 
 export type PageId =

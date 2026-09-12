@@ -40,6 +40,7 @@ function folder(
     detected_type,
     risk,
     owner_app,
+    owner_source: owner_app ? "rules" : null,
     confidence,
     is_ignored: false,
     note: risk === "red" ? "protected - deep scan skipped" : null,
@@ -64,9 +65,9 @@ export const demoFolders: FolderEntry[] = [
 ];
 
 export const demoFiles: FileEntry[] = [
-  { path: "D:\\ISO\\windows11-23h2.iso", name: "windows11-23h2.iso", parent_path: "D:\\ISO", size_bytes: 6500 * MB, modified_at: TS, exists: true, last_verified_at: TS },
-  { path: "C:\\Users\\demo\\Downloads\\gamepack.7z", name: "gamepack.7z", parent_path: "C:\\Users\\demo\\Downloads", size_bytes: 4100 * MB, modified_at: TS, exists: true, last_verified_at: TS },
-  { path: "C:\\Users\\demo\\Videos\\capture-2026-08-02.mkv", name: "capture-2026-08-02.mkv", parent_path: "C:\\Users\\demo\\Videos", size_bytes: 3200 * MB, modified_at: TS, exists: true, last_verified_at: TS },
+  { path: "D:\\ISO\\windows11-23h2.iso", name: "windows11-23h2.iso", parent_path: "D:\\ISO", size_bytes: 6500 * MB, modified_at: TS, owner_app: null, detected_type: "file", risk: "yellow", exists: true, last_verified_at: TS },
+  { path: "C:\\Users\\demo\\Downloads\\gamepack.7z", name: "gamepack.7z", parent_path: "C:\\Users\\demo\\Downloads", size_bytes: 4100 * MB, modified_at: TS, owner_app: null, detected_type: "downloads", risk: "yellow", exists: true, last_verified_at: TS },
+  { path: "C:\\Users\\demo\\Videos\\capture-2026-08-02.mkv", name: "capture-2026-08-02.mkv", parent_path: "C:\\Users\\demo\\Videos", size_bytes: 3200 * MB, modified_at: TS, owner_app: null, detected_type: "file", risk: "yellow", exists: true, last_verified_at: TS },
 ];
 
 export const demoTargets = [
@@ -97,6 +98,8 @@ export const demoReport: ScanReport = {
   targets: demoTargets,
   folders: demoFolders,
   files: demoFiles,
+  dirs_scanned: 1284,
+  files_seen: 38902,
   denied_paths: ["C:\\System Volume Information"],
 };
 
@@ -118,6 +121,8 @@ export const demoDashboard: DashboardData = (() => {
     top_files: demoFiles,
     protected_areas: red,
     denied_count: 1,
+    total_folders: 1284,
+    total_files: 38902,
   };
 })();
 

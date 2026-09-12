@@ -102,9 +102,11 @@ pub fn start_scan(
         report.scan_id = sid.clone();
 
         // Post-scan: attribute folders to installed applications
-        // (read-only registry inventory + name/path matching).
+        // (read-only registry + Store inventory, name/path matching,
+        // portable/game marker files).
         if !use_mock && platform::is_windows() {
-            let apps = registry_apps::list_installed_apps();
+            let mut apps = registry_apps::list_installed_apps();
+            apps.extend(registry_apps::list_store_apps());
             scanner::enrich_owners(&mut report, &apps);
         }
 
@@ -116,6 +118,8 @@ pub fn start_scan(
             }
         }
         db.insert_scan_results(&report.scan_id, report.finished_at, &report.folders);
+        // Persist the full report so results survive reload/restart.
+        db.save_report(&report);
 
         emit(ScanProgress {
             scan_id: report.scan_id.clone(),
@@ -146,19 +150,33 @@ pub fn get_scan_status(state: State<AppState>) -> Option<ScanProgress> {
     state.status.lock().clone()
 }
 
-#[tauri::command]
-pub fn get_last_report(state: State<AppState>) -> Option<ScanReport> {
+/// Last scan report: session cache first, then the persisted copy in
+/// SQLite so results survive reload/restart. Paths are re-verified on
+/// Windows so stale entries get flagged instead of disappearing.
+fn last_report(state: &State<AppState>) -> Option<ScanReport> {
     let mut cached = state.last.lock().clone();
+    if cached.is_none() {
+        cached = state.db.load_last_report();
+        if let Some(r) = &cached {
+            *state.last.lock() = Some(r.clone());
+        }
+    }
     if let Some(r) = cached.as_mut() {
-        // On Windows, re-verify that reported paths still exist so stale
-        // entries are flagged instead of presented as fresh results.
         if platform::is_windows() {
             scanner::verify_report(r);
         }
-        return cached;
     }
-    // Nothing scanned this session: on non-Windows hosts serve the mock
-    // report so the UI is still explorable.
+    cached
+}
+
+#[tauri::command]
+pub fn get_last_report(state: State<AppState>) -> Option<ScanReport> {
+    let report = last_report(&state);
+    if report.is_some() {
+        return report;
+    }
+    // Nothing scanned ever: on non-Windows hosts serve the mock report so
+    // the UI is still explorable.
     if !platform::is_windows() {
         return Some(platform::mock::mock_report());
     }
@@ -168,12 +186,7 @@ pub fn get_last_report(state: State<AppState>) -> Option<ScanReport> {
 #[tauri::command]
 pub fn get_dashboard(state: State<AppState>) -> DashboardData {
     let drives = get_drives(state.clone());
-    let mut last = state.last.lock().clone();
-    if let Some(r) = last.as_mut() {
-        if platform::is_windows() {
-            scanner::verify_report(r);
-        }
-    }
+    let last = last_report(&state);
 
     let mut data = DashboardData {
         drives,
@@ -189,6 +202,8 @@ pub fn get_dashboard(state: State<AppState>) -> DashboardData {
         top_files: Vec::new(),
         protected_areas: Vec::new(),
         denied_count: 0,
+        total_folders: 0,
+        total_files: 0,
     };
 
     let report = last.or_else(|| {
@@ -203,6 +218,8 @@ pub fn get_dashboard(state: State<AppState>) -> DashboardData {
         data.last_scan_at = Some(r.finished_at);
         data.last_scan_id = Some(r.scan_id);
         data.denied_count = r.denied_paths.len() as u64;
+        data.total_folders = r.dirs_scanned.max(r.folders.len() as u64);
+        data.total_files = r.files_seen.max(r.files.len() as u64);
         for f in &r.folders {
             match f.risk.as_str() {
                 "green" => {
@@ -308,11 +325,7 @@ pub fn open_external(url: String) -> Result<(), String> {
 /// performs outside its own app-data database, and only on explicit request.
 #[tauri::command]
 pub fn export_report(state: State<AppState>, format: String, path: String) -> Result<(), String> {
-    let report = state
-        .last
-        .lock()
-        .clone()
-        .ok_or_else(|| "no scan results to export".to_string())?;
+    let report = last_report(&state).ok_or_else(|| "no scan results to export".to_string())?;
     let content = match format.as_str() {
         "txt" => crate::export::report_to_txt(&report),
         "json" => crate::export::report_to_json(&report),
@@ -374,4 +387,50 @@ pub fn set_ignored(state: State<AppState>, path: String, ignored: bool) {
 #[tauri::command]
 pub fn set_user_label(state: State<AppState>, path: String, label: String) {
     state.db.set_user_label(&path, &label);
+}
+
+/// Cached online-lookup results (placeholder pipeline - the online
+/// provider itself stays disabled; the cache schema is ready).
+#[derive(serde::Serialize)]
+pub struct LookupHit {
+    name: String,
+    detected_type: String,
+    confidence: u8,
+}
+
+#[tauri::command]
+pub fn get_lookup_result(state: State<AppState>, query: String) -> Option<LookupHit> {
+    state
+        .db
+        .get_lookup(&query)
+        .map(|(name, detected_type, confidence)| LookupHit {
+            name,
+            detected_type,
+            confidence,
+        })
+}
+
+#[tauri::command]
+pub fn save_lookup_result(
+    state: State<AppState>,
+    query: String,
+    name: String,
+    detected_type: String,
+    publisher: String,
+    confidence: u8,
+    source: String,
+) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    state.db.save_lookup(
+        &query,
+        &name,
+        &detected_type,
+        &publisher,
+        confidence,
+        &source,
+        now,
+    );
 }

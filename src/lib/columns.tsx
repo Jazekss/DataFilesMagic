@@ -25,6 +25,28 @@ function rowText<T>(cols: ColDef<T>[], row: T): string {
   return cols.map((c) => (c.value ? c.value(row) : "")).join("\t");
 }
 
+/** Multi-line details block for the Copy-details context action. */
+function detailText(row: Record<string, unknown>, t: TFunction): string {
+  const f = (k: string) => (row[k] == null || row[k] === "" ? "-" : String(row[k]));
+  const lines = [
+    `${t("table.path")}: ${f("path")}`,
+    `${t("table.name")}: ${f("name")}`,
+    `${t("table.ownerApp")}: ${f("owner_app")}`,
+    `${t("detail.source")}: ${f("owner_source")}`,
+    `${t("table.type")}: ${f("detected_type")}`,
+    `${t("table.confidence")}: ${f("confidence")}%`,
+    `${t("table.size")}: ${fmtBytes(Number(row.size_bytes ?? 0))}`,
+    `${t("table.files")}: ${f("file_count")}`,
+    `${t("table.folders")}: ${f("folder_count")}`,
+    `${t("table.modified")}: ${fmtDate(Number(row.modified_at ?? 0))}`,
+    `${t("table.risk")}: ${f("risk")}`,
+    `${t("detail.exists")}: ${row.exists === false ? t("detail.no") : t("detail.yes")}`,
+    `${t("detail.lastVerified")}: ${fmtDate(Number(row.last_verified_at ?? 0))}`,
+  ];
+  if (row.note) lines.push(`${t("detail.note")}: ${String(row.note)}`);
+  return lines.join("\n");
+}
+
 /** Standard right-click menu for rows that represent a filesystem path. */
 export function pathContextMenu<T extends { path: string; name: string; is_ignored?: boolean; exists?: boolean }>(
   t: TFunction,
@@ -84,6 +106,10 @@ export function pathContextMenu<T extends { path: string; name: string; is_ignor
     }
     items.push({ separator: true });
     items.push({
+      label: t("ctx.copyDetails"),
+      onClick: () => copyText(detailText(row as unknown as Record<string, unknown>, t)),
+    });
+    items.push({
       label: row.is_ignored ? t("ctx.unignore") : t("ctx.markIgnored"),
       onClick: () => setIgnored(row.path, !row.is_ignored).then(opts?.onChanged),
     });
@@ -125,8 +151,70 @@ export function pathContextMenu<T extends { path: string; name: string; is_ignor
   };
 }
 
-export function folderColumns(t: TFunction): ColDef<FolderEntry>[] {
-  return [
+/**
+ * Why a folder got its status - the column shows a small badge.
+ * Owner present means the entry belongs to something installed, so it is
+ * never a "leftover" - leftovers are ownerless lookalikes only.
+ */
+export function entryStatus(r: FolderEntry): string {
+  if (r.risk === "red") return "protected";
+  if (r.is_ignored) return "ignored";
+  const dt = r.detected_type;
+  const src = r.owner_source ?? "";
+  if (r.owner_app) {
+    if (dt.includes("save") || dt === "renpy_saves") return "save_data";
+    if (
+      dt.includes("game") ||
+      ["steam", "unity", "unreal"].includes(src) ||
+      dt.includes("renpy")
+    )
+      return "active_game_data";
+    if (dt === "portable_app" || src === "portable") return "portable_app";
+    return "active_app_data";
+  }
+  if (r.risk === "green") return "cache";
+  return "unknown";
+}
+
+/** Leftover categories - only for folders with no owner at all. */
+export function leftoverKind(r: FolderEntry): string {
+  const dt = r.detected_type;
+  if (dt.includes("game") || dt.includes("save") || dt.includes("renpy"))
+    return "old_game_data";
+  if (r.risk === "green") return "orphan_cache";
+  if (dt === "app_data" || dt === "portable_app") return "removed_app";
+  return "review";
+}
+
+/** Status column - hidden by default, shown via opts.show. */
+function statusColumn(t: TFunction): ColDef<FolderEntry> {
+  return {
+    id: "status",
+    title: t("table.status"),
+    width: 130,
+    defaultVisible: false,
+    value: (r) => t(`status.${entryStatus(r)}`),
+    render: (r) => {
+      const s = entryStatus(r);
+      return <span className={`status-badge st-${s}`}>{t(`status.${s}`)}</span>;
+    },
+  };
+}
+
+export interface FolderColumnOpts {
+  /** Column ids hidden by default for this table. */
+  hide?: string[];
+  /** Column ids shown by default (overrides defaultVisible). */
+  show?: string[];
+  /** Leftover table variant: Type column shows leftover categories. */
+  leftover?: boolean;
+}
+
+export function folderColumns(
+  t: TFunction,
+  opts?: FolderColumnOpts,
+): ColDef<FolderEntry>[] {
+  const cols: ColDef<FolderEntry>[] = [
     {
       id: "name",
       title: t("table.name"),
@@ -186,8 +274,14 @@ export function folderColumns(t: TFunction): ColDef<FolderEntry>[] {
       id: "type",
       title: t("table.type"),
       width: 150,
-      value: (r) => r.detected_type,
-      render: (r) => <span className="muted">{r.detected_type}</span>,
+      value: (r) =>
+        opts?.leftover ? t(`leftover.${leftoverKind(r)}`) : r.detected_type,
+      render: (r) =>
+        opts?.leftover ? (
+          <span className="muted">{t(`leftover.${leftoverKind(r)}`)}</span>
+        ) : (
+          <span className="muted">{r.detected_type}</span>
+        ),
     },
     {
       id: "owner",
@@ -204,6 +298,7 @@ export function folderColumns(t: TFunction): ColDef<FolderEntry>[] {
       defaultVisible: false,
       value: (r) => `${r.confidence}%`,
     },
+    statusColumn(t),
     {
       id: "risk",
       title: t("table.risk"),
@@ -214,6 +309,12 @@ export function folderColumns(t: TFunction): ColDef<FolderEntry>[] {
       render: (r) => <RiskBadge risk={r.risk} />,
     },
   ];
+  // Per-table default visibility: caller may hide/show by column id.
+  for (const c of cols) {
+    if (opts?.hide?.includes(c.id)) c.defaultVisible = false;
+    if (opts?.show?.includes(c.id)) c.defaultVisible = true;
+  }
+  return cols;
 }
 
 export function fileColumns(t: TFunction): ColDef<FileEntry>[] {
@@ -257,6 +358,21 @@ export function fileColumns(t: TFunction): ColDef<FileEntry>[] {
       value: (r) => fmtDate(r.modified_at),
       render: (r) => <span className="muted">{fmtDate(r.modified_at)}</span>,
     },
+    {
+      id: "owner",
+      title: t("table.ownerApp"),
+      width: 160,
+      value: (r) => r.owner_app ?? "-",
+      render: (r) => r.owner_app ?? <span className="muted">-</span>,
+    },
+    {
+      id: "risk",
+      title: t("table.risk"),
+      width: 90,
+      value: (r) => (r.risk ?? "-").toUpperCase(),
+      render: (r) =>
+        r.risk ? <RiskBadge risk={r.risk} /> : <span className="muted">-</span>,
+    },
   ];
 }
 
@@ -298,7 +414,10 @@ export function fileContextMenu(
   };
 }
 
-export function appColumns(t: TFunction): ColDef<InstalledApp>[] {
+export function appColumns(
+  t: TFunction,
+  opts?: { showKind?: boolean },
+): ColDef<InstalledApp>[] {
   return [
     {
       id: "name",
@@ -363,6 +482,19 @@ export function appColumns(t: TFunction): ColDef<InstalledApp>[] {
       width: 100,
       defaultVisible: false,
       value: (r) => r.install_date ?? "-",
+    },
+    {
+      id: "kind",
+      title: t("table.kind"),
+      width: 110,
+      defaultVisible: opts?.showKind === true,
+      value: (r) => (r.kind === "store" ? t("apps.kindStore") : t("apps.kindDesktop")),
+      render: (r) =>
+        r.kind === "store" ? (
+          <span className="status-badge st-protected">{t("apps.kindStore")}</span>
+        ) : (
+          <span className="muted">{t("apps.kindDesktop")}</span>
+        ),
     },
   ];
 }

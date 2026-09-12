@@ -25,7 +25,9 @@ export function SafeCleanup() {
   );
   const ignored = folders.filter((f) => f.is_ignored);
   const total = green.reduce((s, f) => s + f.size_bytes, 0);
-  const cols = folderColumns(t);
+  const cols = folderColumns(t, {
+    hide: ["files", "folders", "confidence"],
+  });
 
   const tabs = [
     { id: "green", label: t("cleanup.tabGreen"), count: green.length },

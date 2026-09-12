@@ -138,6 +138,31 @@ export function Settings() {
                 onChange={(e) => update("tooltips", e.target.checked)}
               />
             </div>
+            <div className="row">
+              <span className="lbl">{t("settings.showIcons")}</span>
+              <input
+                type="checkbox"
+                checked={settings.showIcons}
+                onChange={(e) => update("showIcons", e.target.checked)}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="panel">
+          <div className="panel-head">{t("lookup.title")}</div>
+          <div className="panel-body">
+            <div className="row">
+              <span className="lbl">{t("lookup.enable")}</span>
+              <input
+                type="checkbox"
+                checked={settings.onlineLookup}
+                onChange={(e) => update("onlineLookup", e.target.checked)}
+              />
+            </div>
+            <div className="row">
+              <span className="hint">{t("lookup.privacy")}</span>
+            </div>
           </div>
         </div>
 

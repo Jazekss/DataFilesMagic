@@ -188,13 +188,22 @@ export function fmtBytes(b: number): string {
   return `${v.toFixed(i === 0 ? 0 : v >= 100 ? 0 : 2)} ${units[i]}`;
 }
 
+/**
+ * Single date/time formatter for the whole app. Uses the system locale
+ * without forcing `hour12`, so Windows 24h users get "12.09.2026 17:36"
+ * and 12h users get "9/12/2026, 5:36 PM" automatically.
+ */
+const dateFmt = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
 export function fmtDate(unixSecs: number | null | undefined): string {
   if (!unixSecs) return "-";
-  const d = new Date(unixSecs * 1000);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())}/${d.getFullYear()}, ${pad(
-    d.getHours(),
-  )}:${pad(d.getMinutes())} ${d.getHours() >= 12 ? "PM" : "AM"}`;
+  return dateFmt.format(new Date(unixSecs * 1000));
 }
 
 export function parentOf(path: string): string {

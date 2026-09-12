@@ -13,6 +13,12 @@ import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
 import { DataTable } from "../components/DataTable";
 import { folderColumns, pathContextMenu } from "../lib/columns";
+import {
+  drainLookups,
+  enqueueLookup,
+  lookupQueueSize,
+} from "../lib/lookup/lookupQueue";
+import { parentOf } from "../lib/api";
 
 export function Scan() {
   const { t } = useI18n();
@@ -37,7 +43,20 @@ export function Scan() {
         setProgress(e.payload);
         if (e.payload.done) {
           setRunning(false);
-          getLastReport().then(setReport);
+          getLastReport().then((r) => {
+            setReport(r);
+            // Queue sanitized names of unowned folders for the lookup
+            // pipeline (offline rules now; online provider stays off).
+            for (const f of r?.folders ?? []) {
+              if (!f.owner_app && f.risk !== "red") {
+                enqueueLookup(
+                  f.name,
+                  parentOf(f.path).split(/[\\/]/).pop(),
+                );
+              }
+            }
+            drainLookups();
+          });
         }
       }).then((u) => {
         unlisten.current = u;
@@ -196,6 +215,21 @@ export function Scan() {
                 ? `${t("table.folders")}: ${progress.dirs_scanned} · ${t("table.files")}: ${progress.files_seen} · ${t("common.items", { count: progress.entries_found })}`
                 : ""}
             </div>
+            {report && (
+              <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+                {t("scan.knownOwners", {
+                  count: report.folders.filter((f) => f.owner_app).length,
+                })}{" "}
+                ·{" "}
+                {t("scan.unknownFolders", {
+                  count: report.folders.filter(
+                    (f) => !f.owner_app && f.risk !== "red",
+                  ).length,
+                })}{" "}
+                ·{" "}
+                {t("lookup.queue", { count: lookupQueueSize() })}
+              </div>
+            )}
           </div>
         </div>
       )}

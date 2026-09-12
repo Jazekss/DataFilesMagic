@@ -133,7 +133,10 @@ export function Groups() {
   const isCustomUncovered = uncovered.includes(activeTab ?? "");
   const rows = active?.items ?? [];
 
-  const cols = folderColumns(t);
+  const cols = folderColumns(t, {
+    show: ["status"],
+    hide: ["files", "folders", "confidence"],
+  });
 
   const rootControls = (
     <span
@@ -191,7 +194,6 @@ export function Groups() {
 
       <TableShell
         tableId="folder_groups"
-        title={t("groups.title")}
         tabs={tabs}
         activeTab={activeTab ?? ""}
         onTabChange={setTab}

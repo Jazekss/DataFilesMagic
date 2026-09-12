@@ -51,8 +51,16 @@ function Shell() {
 
   const nonWindows = platform && !platform.is_windows;
 
+  // Context menus only exist inside data tables (headers + cells).
+  // Right-click anywhere else in the app does nothing.
+  const guardContextMenu = (e: React.MouseEvent) => {
+    if (!(e.target as HTMLElement).closest(".dtable")) {
+      e.preventDefault();
+    }
+  };
+
   return (
-    <div className="app">
+    <div className="app" onContextMenu={guardContextMenu}>
       <TitleBar />
       <TopStrip drives={drives} />
       {nonWindows && (

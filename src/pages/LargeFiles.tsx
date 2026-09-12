@@ -26,7 +26,6 @@ export function LargeFiles() {
       </div>
       <TableShell
         tableId="large_files"
-        title={t("largeFiles.title")}
         style={{ flex: 1 }}
         columns={cols}
         rows={report?.files ?? []}

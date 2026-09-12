@@ -35,7 +35,9 @@ export function UnknownFolders() {
     ),
     appdata: live.filter((f) => f.detected_type === "app_data" && !f.is_ignored),
     gamedata: live.filter(
-      (f) => ["game_data", "saves"].includes(f.detected_type) && !f.is_ignored,
+      (f) =>
+        !f.is_ignored &&
+        (f.detected_type.includes("game") || f.detected_type.includes("save")),
     ),
     cache: live.filter((f) => f.risk === "green" && !f.is_ignored),
     ignored: folders.filter((f) => f.is_ignored),
@@ -65,7 +67,6 @@ export function UnknownFolders() {
 
       <TableShell
         tableId={`unknown_${tab}`}
-        title={t("unknown.title")}
         tabs={tabs}
         activeTab={tab}
         onTabChange={(id) => setTab(id as Tab)}

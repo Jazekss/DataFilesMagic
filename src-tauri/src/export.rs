@@ -80,6 +80,7 @@ mod tests {
                 detected_type: "cache".into(),
                 risk: "green".into(),
                 owner_app: None,
+                owner_source: None,
                 confidence: 85,
                 is_ignored: false,
                 note: None,
@@ -92,9 +93,14 @@ mod tests {
                 parent_path: r"C:\a".into(),
                 size_bytes: 60 * 1024 * 1024,
                 modified_at: 1,
+                owner_app: None,
+                detected_type: "file".into(),
+                risk: "yellow".into(),
                 exists: true,
                 last_verified_at: 1,
             }],
+            dirs_scanned: 1,
+            files_seen: 3,
             denied_paths: vec![r"C:\denied".into()],
         }
     }

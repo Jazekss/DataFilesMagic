@@ -35,6 +35,30 @@ fn parent_string(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// File entries inherit owner/type/risk from the directory containing
+/// them - a big file inside `Discord\Cache` is attributed to Discord.
+fn file_entry(path: &Path, size: u64, modified: i64) -> FileEntry {
+    let parent = path.parent().map(|p| p.to_path_buf());
+    let pc = parent.as_ref().map(|p| classify(p, &dir_name(p)));
+    FileEntry {
+        path: path.to_string_lossy().to_string(),
+        name: dir_name(path),
+        parent_path: parent_string(path),
+        size_bytes: size,
+        modified_at: modified,
+        owner_app: pc.as_ref().and_then(|c| c.owner_app.clone()),
+        detected_type: pc
+            .as_ref()
+            .map(|c| c.detected_type.clone())
+            .unwrap_or_else(|| "file".to_string()),
+        risk: pc
+            .map(|c| c.risk.as_str().to_string())
+            .unwrap_or_else(|| "yellow".to_string()),
+        exists: true,
+        last_verified_at: 0,
+    }
+}
+
 struct WalkStats {
     size: u64,
     files: u64,
@@ -140,15 +164,11 @@ fn collect_large_files(
             } else if ft.is_file() {
                 if let Ok(meta) = entry.metadata() {
                     if meta.len() >= LARGE_FILE_MIN_BYTES {
-                        out.push(FileEntry {
-                            path: path.to_string_lossy().to_string(),
-                            name: dir_name(&path),
-                            parent_path: parent_string(&path),
-                            size_bytes: meta.len(),
-                            modified_at: meta.modified().map(unix_secs).unwrap_or(0),
-                            exists: true,
-                            last_verified_at: 0,
-                        });
+                        out.push(file_entry(
+                            &path,
+                            meta.len(),
+                            meta.modified().map(unix_secs).unwrap_or(0),
+                        ));
                     }
                 }
             }
@@ -175,8 +195,8 @@ pub fn run_scan(
         ..Default::default()
     };
     let mut denied: Vec<String> = Vec::new();
-    let mut dirs_scanned: u64 = 0;
-    let mut files_seen: u64 = 0;
+    let mut dirs_scanned_live: u64 = 0;
+    let mut files_seen_live: u64 = 0;
     let mut last_emit = Instant::now() - Duration::from_millis(500);
     let mut seen_paths: HashSet<String> = HashSet::new();
 
@@ -217,7 +237,8 @@ pub fn run_scan(
                 modified_at: file_modified_secs(&root),
                 detected_type: c.detected_type,
                 risk: c.risk.as_str().to_string(),
-                owner_app: c.owner_app,
+                owner_app: c.owner_app.clone(),
+                owner_source: c.owner_app.as_ref().map(|_| "rules".to_string()),
                 confidence: c.confidence,
                 is_ignored: false,
                 note: Some("protected - deep scan skipped".to_string()),
@@ -228,15 +249,11 @@ pub fn run_scan(
         }
         if root.is_file() {
             if let Ok(meta) = root.metadata() {
-                report.files.push(FileEntry {
-                    path: root.to_string_lossy().to_string(),
-                    name: dir_name(&root),
-                    parent_path: parent_string(&root),
-                    size_bytes: meta.len(),
-                    modified_at: meta.modified().map(unix_secs).unwrap_or(0),
-                    exists: true,
-                    last_verified_at: 0,
-                });
+                report.files.push(file_entry(
+                    &root,
+                    meta.len(),
+                    meta.modified().map(unix_secs).unwrap_or(0),
+                ));
             }
             continue;
         }
@@ -263,18 +280,14 @@ pub fn run_scan(
                 continue;
             }
             if ft.is_file() {
-                files_seen += 1;
+                files_seen_live += 1;
                 if let Ok(meta) = child.metadata() {
                     if meta.len() >= LARGE_FILE_MIN_BYTES {
-                        report.files.push(FileEntry {
-                            path: path.to_string_lossy().to_string(),
-                            name: dir_name(&path),
-                            parent_path: parent_string(&path),
-                            size_bytes: meta.len(),
-                            modified_at: meta.modified().map(unix_secs).unwrap_or(0),
-                            exists: true,
-                            last_verified_at: 0,
-                        });
+                        report.files.push(file_entry(
+                            &path,
+                            meta.len(),
+                            meta.modified().map(unix_secs).unwrap_or(0),
+                        ));
                     }
                 }
                 continue;
@@ -286,8 +299,14 @@ pub fn run_scan(
             let name = dir_name(&path);
             let c = classify(&path, &name);
             let protected = c.risk.as_str() == "red";
-            let mut progress_cb =
-                |p: &Path| progress(p, dirs_scanned, files_seen, report.folders.len() as u64);
+            let mut progress_cb = |p: &Path| {
+                progress(
+                    p,
+                    dirs_scanned_live,
+                    files_seen_live,
+                    report.folders.len() as u64,
+                )
+            };
             let stats = if protected {
                 // RED: record the folder but do not descend.
                 None
@@ -296,8 +315,8 @@ pub fn run_scan(
             };
             match stats {
                 Some(s) => {
-                    dirs_scanned += s.folders + 1;
-                    files_seen += s.files;
+                    dirs_scanned_live += s.folders + 1;
+                    files_seen_live += s.files;
                     if seen_paths.insert(path.to_string_lossy().to_lowercase()) {
                         report.folders.push(FolderEntry {
                             path: path.to_string_lossy().to_string(),
@@ -309,7 +328,8 @@ pub fn run_scan(
                             modified_at: file_modified_secs(&path),
                             detected_type: c.detected_type,
                             risk: c.risk.as_str().to_string(),
-                            owner_app: c.owner_app,
+                            owner_app: c.owner_app.clone(),
+                            owner_source: c.owner_app.as_ref().map(|_| "rules".to_string()),
                             confidence: c.confidence,
                             is_ignored: false,
                             note: None,
@@ -331,7 +351,8 @@ pub fn run_scan(
                                 modified_at: file_modified_secs(&path),
                                 detected_type: c.detected_type,
                                 risk: c.risk.as_str().to_string(),
-                                owner_app: c.owner_app,
+                                owner_app: c.owner_app.clone(),
+                                owner_source: c.owner_app.as_ref().map(|_| "rules".to_string()),
                                 confidence: c.confidence,
                                 is_ignored: false,
                                 note: Some("protected - deep scan skipped".to_string()),
@@ -348,7 +369,12 @@ pub fn run_scan(
             // Also sweep large files one level inside the child to catch
             // items like <child>/subdir/big.iso cheaply.
             collect_large_files(&path, cancel, &mut denied, &mut report.files, &mut |p| {
-                progress(p, dirs_scanned, files_seen, report.folders.len() as u64)
+                progress(
+                    p,
+                    dirs_scanned_live,
+                    files_seen_live,
+                    report.folders.len() as u64,
+                )
             });
         }
     }
@@ -356,6 +382,8 @@ pub fn run_scan(
     report.cancelled = cancel.load(Ordering::Relaxed);
     report.finished_at = unix_secs(SystemTime::now());
     report.denied_paths = denied;
+    report.dirs_scanned = dirs_scanned_live;
+    report.files_seen = files_seen_live;
     for f in &mut report.folders {
         f.last_verified_at = report.finished_at;
     }
@@ -372,20 +400,34 @@ pub fn run_scan(
     report
 }
 
-/// Matches scanned folders to installed applications.
+/// Matches scanned folders to installed applications (confidence in
+/// parentheses):
 ///
-/// Two read-only heuristics, applied only when the classifier left
-/// `owner_app` empty:
-///   1. the folder sits inside an app's recorded install location;
-///   2. the folder name matches an installed app's display name
-///      (normalised: lowercase alnum, min 4 chars).
-fn find_owner<'a>(path: &str, name: &str, apps: &'a [InstalledApp]) -> Option<&'a InstalledApp> {
+/// 1. the folder sits inside an app's recorded install location (95);
+/// 2. exact normalised name match (85);
+/// 3. publisher match (70);
+/// 4. fuzzy name contains-match, min 4 chars (60).
+///
+/// Store apps share the same tiers.
+fn find_owner<'a>(
+    path: &str,
+    name: &str,
+    apps: &'a [InstalledApp],
+) -> Option<(&'a InstalledApp, u8, &'static str)> {
     let pl = path.to_lowercase().replace('/', "\\");
     for a in apps {
         if let Some(loc) = &a.install_location {
             let ll = loc.trim_end_matches('\\').to_lowercase();
-            if ll.len() > 3 && pl.starts_with(&format!("{}\\", ll)) {
-                return Some(a);
+            if ll.len() > 3 && (pl == ll || pl.starts_with(&format!("{}\\", ll))) {
+                return Some((
+                    a,
+                    95,
+                    if a.kind == "store" {
+                        "store"
+                    } else {
+                        "install_location"
+                    },
+                ));
             }
         }
     }
@@ -396,32 +438,120 @@ fn find_owner<'a>(path: &str, name: &str, apps: &'a [InstalledApp]) -> Option<&'
             .collect()
     };
     let nn = norm(name);
-    if nn.len() < 4 {
+    if nn.len() < 3 {
         return None;
     }
     for a in apps {
-        let an = norm(&a.name);
-        if an.len() >= 4 && (nn.contains(&an) || an.contains(&nn)) {
-            return Some(a);
+        if norm(&a.name) == nn {
+            return Some((
+                a,
+                85,
+                if a.kind == "store" {
+                    "store"
+                } else {
+                    "registry_name"
+                },
+            ));
+        }
+    }
+    for a in apps {
+        if let Some(p) = &a.publisher {
+            if norm(p) == nn && nn.len() >= 4 {
+                return Some((a, 70, "publisher"));
+            }
+        }
+    }
+    if nn.len() >= 4 {
+        for a in apps {
+            let an = norm(&a.name);
+            if an.len() >= 4 && (nn.contains(&an) || an.contains(&nn)) {
+                return Some((
+                    a,
+                    60,
+                    if a.kind == "store" {
+                        "store"
+                    } else {
+                        "registry_name_fuzzy"
+                    },
+                ));
+            }
         }
     }
     None
 }
 
-/// Fills `owner_app` for unowned entries using the installed-apps list.
+/// Detects portable apps and games by marker files inside the folder
+/// itself (no recursion, no writes):
+/// steam_appid.txt / UnityPlayer.dll / *_Data / *.uproject /
+/// Saved\SaveGames / app.asar / package.json / tauri.conf.json / *.exe
+fn detect_markers(path: &str, name: &str) -> Option<(&'static str, String, u8, &'static str)> {
+    let p = Path::new(path);
+    let rd = fs::read_dir(p).ok()?;
+    let mut names = Vec::new();
+    for e in rd.flatten().take(400) {
+        names.push(e.file_name().to_string_lossy().to_lowercase());
+    }
+    let has = |s: &str| names.iter().any(|n| n == s);
+    let ends = |s: &str| names.iter().any(|n| n.ends_with(s));
+    if has("steam_appid.txt") {
+        return Some(("game_data", name.to_string(), 80, "steam"));
+    }
+    if has("unityplayer.dll") || ends("_data") {
+        return Some(("game_data", name.to_string(), 75, "unity"));
+    }
+    if ends(".uproject") {
+        return Some(("game_data", name.to_string(), 75, "unreal"));
+    }
+    if has("saved") {
+        if let Ok(sd) = fs::read_dir(p.join("Saved")) {
+            let sub: Vec<String> = sd
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().to_lowercase())
+                .collect();
+            if sub
+                .iter()
+                .any(|s| s == "savegames" || s == "logs" || s == "crashes")
+            {
+                return Some(("game_data", name.to_string(), 70, "unreal"));
+            }
+        }
+    }
+    if has("app.asar") || has("package.json") || has("tauri.conf.json") {
+        return Some(("app_data", name.to_string(), 65, "electron"));
+    }
+    if ends(".exe") {
+        return Some(("portable_app", name.to_string(), 55, "portable"));
+    }
+    None
+}
+
+/// Fills `owner_app`/`owner_source` for unowned entries using the
+/// installed-apps list plus folder marker detection. Never touches RED.
 /// Runs post-scan on real Windows only; mock/demo data is already owned.
 pub fn enrich_owners(report: &mut ScanReport, apps: &[InstalledApp]) {
     for f in report.folders.iter_mut() {
         if f.owner_app.is_some() || f.risk == "red" {
             continue;
         }
-        if let Some(app) = find_owner(&f.path, &f.name, apps) {
+        if let Some((app, conf, source)) = find_owner(&f.path, &f.name, apps) {
             f.owner_app = Some(app.name.clone());
-            if f.confidence < 70 {
-                f.confidence = 70;
+            f.owner_source = Some(source.to_string());
+            if f.confidence < conf {
+                f.confidence = conf;
             }
             if f.detected_type == "unknown" {
                 f.detected_type = "app_data".to_string();
+            }
+            continue;
+        }
+        if let Some((dtype, owner, conf, source)) = detect_markers(&f.path, &f.name) {
+            f.owner_app = Some(owner);
+            f.owner_source = Some(source.to_string());
+            if f.confidence < conf {
+                f.confidence = conf;
+            }
+            if f.detected_type == "unknown" {
+                f.detected_type = dtype.to_string();
             }
         }
     }
@@ -534,6 +664,7 @@ mod tests {
                     detected_type: "unknown".into(),
                     risk: "yellow".into(),
                     owner_app: None,
+                    owner_source: None,
                     confidence: 20,
                     is_ignored: false,
                     note: None,
@@ -551,6 +682,7 @@ mod tests {
                     detected_type: "unknown".into(),
                     risk: "yellow".into(),
                     owner_app: None,
+                    owner_source: None,
                     confidence: 20,
                     is_ignored: false,
                     note: None,
@@ -584,6 +716,7 @@ mod tests {
                 detected_type: "system_area".into(),
                 risk: "red".into(),
                 owner_app: None,
+                owner_source: None,
                 confidence: 99,
                 is_ignored: false,
                 note: None,

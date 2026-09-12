@@ -4,6 +4,8 @@ export interface TabDef {
   id: string;
   label: string;
   count?: number;
+  /** Overrides the rendered count text, e.g. "50 / 1,284". */
+  countText?: string;
   disabled?: boolean;
 }
 
@@ -69,8 +71,8 @@ export function Tabs({
           onKeyDown={(e) => onKeyDown(e, i)}
         >
           {tab.label}
-          {tab.count != null && (
-            <span className="tab-count">{tab.count}</span>
+          {(tab.countText ?? tab.count) != null && (
+            <span className="tab-count">{tab.countText ?? tab.count}</span>
           )}
         </button>
       ))}

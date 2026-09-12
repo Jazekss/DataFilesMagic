@@ -26,6 +26,11 @@ pub struct FolderEntry {
     pub detected_type: String,
     pub risk: String,
     pub owner_app: Option<String>,
+    /// How the owner was determined: rules | install_location | registry_name
+    /// | publisher | store | steam | unity | unreal | electron | portable |
+    /// user_label | lookup
+    #[serde(default)]
+    pub owner_source: Option<String>,
     pub confidence: u8,
     pub is_ignored: bool,
     pub note: Option<String>,
@@ -43,6 +48,13 @@ pub struct FileEntry {
     pub parent_path: String,
     pub size_bytes: u64,
     pub modified_at: i64,
+    /// Owner/type/risk inherited from the file's parent directory.
+    #[serde(default)]
+    pub owner_app: Option<String>,
+    #[serde(default)]
+    pub detected_type: String,
+    #[serde(default)]
+    pub risk: String,
     #[serde(default = "default_true")]
     pub exists: bool,
     #[serde(default)]
@@ -62,6 +74,11 @@ pub struct ScanReport {
     pub targets: Vec<String>,
     pub folders: Vec<FolderEntry>,
     pub files: Vec<FileEntry>,
+    /// Totals seen during the scan (files/folders may be truncated below).
+    #[serde(default)]
+    pub dirs_scanned: u64,
+    #[serde(default)]
+    pub files_seen: u64,
     pub denied_paths: Vec<String>,
 }
 
@@ -121,4 +138,9 @@ pub struct DashboardData {
     pub top_files: Vec<FileEntry>,
     pub protected_areas: Vec<FolderEntry>,
     pub denied_count: u64,
+    /// Totals seen during the last scan (top_* lists are truncated).
+    #[serde(default)]
+    pub total_folders: u64,
+    #[serde(default)]
+    pub total_files: u64,
 }

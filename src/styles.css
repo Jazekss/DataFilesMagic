@@ -348,6 +348,23 @@ body {
   flex: none;
 }
 
+/* Ownership/status badges in the Status column. */
+.status-badge {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 3px;
+  font-size: 10.5px;
+  line-height: 16px;
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.status-badge.st-cache { color: var(--risk-green); border-color: var(--risk-green); }
+.status-badge.st-protected { color: var(--risk-red); border-color: var(--risk-red); }
+.status-badge.st-unknown { color: var(--risk-yellow); border-color: var(--risk-yellow); }
+.status-badge.st-save_data { color: var(--risk-yellow); border-color: var(--risk-yellow); }
+.status-badge.st-ignored { color: var(--muted); }
+.status-badge.st-portable_app { color: var(--accent); border-color: var(--accent); }
+
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; }
 .split > * { min-width: 0; }
 

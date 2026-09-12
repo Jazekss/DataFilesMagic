@@ -16,6 +16,8 @@ export interface Settings {
   tooltips: boolean;
   compact: boolean;
   useMockData: boolean;
+  onlineLookup: boolean;
+  showIcons: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -26,6 +28,8 @@ export const DEFAULT_SETTINGS: Settings = {
   tooltips: true,
   compact: true,
   useMockData: false,
+  onlineLookup: false,
+  showIcons: false,
 };
 
 interface SettingsCtx {
@@ -46,6 +50,8 @@ const KEYS: (keyof Settings)[] = [
   "tooltips",
   "compact",
   "useMockData",
+  "onlineLookup",
+  "showIcons",
 ];
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
@@ -58,7 +64,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       for (const k of KEYS) {
         const v = await getSetting(k);
         if (v == null) continue;
-        if (k === "tooltips" || k === "compact" || k === "useMockData") {
+        if (
+          k === "tooltips" ||
+          k === "compact" ||
+          k === "useMockData" ||
+          k === "onlineLookup" ||
+          k === "showIcons"
+        ) {
           (loaded as Record<string, unknown>)[k] = v === "1" || v === "true";
         } else {
           (loaded as Record<string, unknown>)[k] = v;

@@ -1,6 +1,6 @@
 //! Local SQLite database. All writes stay inside the app-data directory.
 
-use crate::types::{ColumnPref, FolderEntry};
+use crate::types::{ColumnPref, FolderEntry, ScanReport};
 use parking_lot::Mutex;
 use rusqlite::{params, Connection};
 use std::collections::HashSet;
@@ -102,6 +102,27 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT,
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS scan_reports (
+    scan_id TEXT PRIMARY KEY,
+    finished_at INTEGER NOT NULL DEFAULT 0,
+    cancelled INTEGER NOT NULL DEFAULT 0,
+    targets_json TEXT,
+    folders_json TEXT,
+    files_json TEXT,
+    denied_json TEXT,
+    dirs_scanned INTEGER NOT NULL DEFAULT 0,
+    files_seen INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS lookup_results (
+    query TEXT PRIMARY KEY,
+    detected_name TEXT,
+    detected_type TEXT,
+    publisher TEXT,
+    confidence INTEGER NOT NULL DEFAULT 0,
+    source TEXT,
+    checked_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS table_layouts (
     table_id TEXT NOT NULL,
@@ -240,6 +261,122 @@ impl Db {
             .unwrap_or_default()
     }
 
+    /// Persists a complete scan report so results survive reload/restart.
+    /// Old reports are kept (history); lookups always read the newest.
+    pub fn save_report(&self, report: &ScanReport) {
+        let conn = self.conn.lock();
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO scan_reports
+             (scan_id, finished_at, cancelled, targets_json, folders_json,
+              files_json, denied_json, dirs_scanned, files_seen)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![
+                report.scan_id,
+                report.finished_at,
+                report.cancelled as i64,
+                serde_json::to_string(&report.targets).unwrap_or_default(),
+                serde_json::to_string(&report.folders).unwrap_or_default(),
+                serde_json::to_string(&report.files).unwrap_or_default(),
+                serde_json::to_string(&report.denied_paths).unwrap_or_default(),
+                report.dirs_scanned as i64,
+                report.files_seen as i64,
+            ],
+        );
+        // Keep the last 10 reports only.
+        let _ = conn.execute(
+            "DELETE FROM scan_reports WHERE scan_id NOT IN
+             (SELECT scan_id FROM scan_reports ORDER BY finished_at DESC LIMIT 10)",
+            [],
+        );
+    }
+
+    /// Most recent persisted report, or None when the database has none.
+    pub fn load_last_report(&self) -> Option<ScanReport> {
+        let conn = self.conn.lock();
+        let row = conn
+            .query_row(
+                "SELECT scan_id, finished_at, cancelled, targets_json,
+                        folders_json, files_json, denied_json,
+                        dirs_scanned, files_seen
+                 FROM scan_reports ORDER BY finished_at DESC LIMIT 1",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)? != 0,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
+                        r.get::<_, i64>(7)? as u64,
+                        r.get::<_, i64>(8)? as u64,
+                    ))
+                },
+            )
+            .ok()?;
+        let (scan_id, finished_at, cancelled, targets, folders, files, denied, dirs, fseen) = row;
+        let mut report = ScanReport {
+            scan_id,
+            started_at: finished_at,
+            finished_at,
+            cancelled,
+            targets: serde_json::from_str(&targets).unwrap_or_default(),
+            folders: serde_json::from_str(&folders).unwrap_or_default(),
+            files: serde_json::from_str(&files).unwrap_or_default(),
+            dirs_scanned: dirs,
+            files_seen: fseen,
+            denied_paths: serde_json::from_str(&denied).unwrap_or_default(),
+        };
+        report.folders.retain(|f| !f.path.is_empty());
+        Some(report)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_lookup(
+        &self,
+        query: &str,
+        name: &str,
+        dtype: &str,
+        publisher: &str,
+        confidence: u8,
+        source: &str,
+        checked_at: i64,
+    ) {
+        let conn = self.conn.lock();
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO lookup_results
+             (query, detected_name, detected_type, publisher, confidence, source, checked_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![
+                query,
+                name,
+                dtype,
+                publisher,
+                confidence as i64,
+                source,
+                checked_at
+            ],
+        );
+    }
+
+    pub fn get_lookup(&self, query: &str) -> Option<(String, String, u8)> {
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT detected_name, detected_type, confidence
+             FROM lookup_results WHERE query = ?1",
+            params![query],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)? as u8,
+                ))
+            },
+        )
+        .ok()
+    }
+
     pub fn set_user_label(&self, path: &str, label: &str) {
         let conn = self.conn.lock();
         let _ = conn.execute(
@@ -319,6 +456,50 @@ mod tests {
         assert!(path.visible);
         db.reset_column_prefs("tbl");
         assert!(db.column_prefs("tbl").is_empty());
+    }
+
+    #[test]
+    fn report_roundtrip() {
+        let db = Db::open_in_memory().unwrap();
+        let report = ScanReport {
+            scan_id: "s1".into(),
+            started_at: 1,
+            finished_at: 2,
+            cancelled: false,
+            targets: vec![r"C:\x".into()],
+            folders: vec![FolderEntry {
+                path: r"C:\x\y".into(),
+                name: "y".into(),
+                parent_path: r"C:\x".into(),
+                size_bytes: 42,
+                file_count: 1,
+                folder_count: 0,
+                modified_at: 9,
+                detected_type: "app_data".into(),
+                risk: "yellow".into(),
+                owner_app: Some("App".into()),
+                owner_source: Some("registry_name".into()),
+                confidence: 85,
+                is_ignored: false,
+                note: None,
+                exists: true,
+                last_verified_at: 0,
+            }],
+            files: Vec::new(),
+            dirs_scanned: 5,
+            files_seen: 100,
+            denied_paths: Vec::new(),
+        };
+        db.save_report(&report);
+        let loaded = db.load_last_report().unwrap();
+        assert_eq!(loaded.scan_id, "s1");
+        assert_eq!(loaded.folders.len(), 1);
+        assert_eq!(loaded.folders[0].owner_app.as_deref(), Some("App"));
+        assert_eq!(
+            loaded.folders[0].owner_source.as_deref(),
+            Some("registry_name")
+        );
+        assert_eq!(loaded.files_seen, 100);
     }
 
     #[test]
