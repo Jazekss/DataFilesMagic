@@ -1,0 +1,105 @@
+export interface DriveInfo {
+  name: string;
+  mount: string;
+  file_system: string;
+  total_bytes: number;
+  used_bytes: number;
+  free_bytes: number;
+}
+
+export interface FolderEntry {
+  path: string;
+  name: string;
+  parent_path: string;
+  size_bytes: number;
+  file_count: number;
+  folder_count: number;
+  modified_at: number;
+  detected_type: string;
+  risk: "green" | "yellow" | "red" | string;
+  owner_app: string | null;
+  confidence: number;
+  is_ignored: boolean;
+  note: string | null;
+}
+
+export interface FileEntry {
+  path: string;
+  name: string;
+  parent_path: string;
+  size_bytes: number;
+  modified_at: number;
+}
+
+export interface ScanReport {
+  scan_id: string;
+  started_at: number;
+  finished_at: number;
+  cancelled: boolean;
+  targets: string[];
+  folders: FolderEntry[];
+  files: FileEntry[];
+  denied_paths: string[];
+}
+
+export interface ScanProgress {
+  scan_id: string;
+  current_path: string;
+  dirs_scanned: number;
+  files_seen: number;
+  entries_found: number;
+  done: boolean;
+  cancelled: boolean;
+}
+
+export interface InstalledApp {
+  name: string;
+  publisher: string | null;
+  version: string | null;
+  install_location: string | null;
+  uninstall_command: string | null;
+  estimated_size_bytes: number | null;
+  registry_key: string | null;
+  install_date: string | null;
+  kind: "desktop" | "store" | string;
+}
+
+export interface ColumnPref {
+  table_id: string;
+  column_id: string;
+  width: number | null;
+  visible: boolean;
+  order_index: number;
+}
+
+export interface PlatformInfo {
+  mode: string;
+  is_windows: boolean;
+  app_version: string;
+}
+
+export interface DashboardData {
+  drives: DriveInfo[];
+  last_scan_at: number | null;
+  last_scan_id: string | null;
+  green_bytes: number;
+  yellow_bytes: number;
+  red_bytes: number;
+  green_count: number;
+  yellow_count: number;
+  red_count: number;
+  top_folders: FolderEntry[];
+  top_files: FileEntry[];
+  protected_areas: FolderEntry[];
+  denied_count: number;
+}
+
+export type PageId =
+  | "dashboard"
+  | "scan"
+  | "apps"
+  | "appdata"
+  | "largefiles"
+  | "unknown"
+  | "cleanup"
+  | "settings";

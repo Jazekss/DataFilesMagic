@@ -1,0 +1,107 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DriveInfo {
+    pub name: String,
+    pub mount: String,
+    pub file_system: String,
+    pub total_bytes: u64,
+    pub used_bytes: u64,
+    pub free_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FolderEntry {
+    pub path: String,
+    pub name: String,
+    pub parent_path: String,
+    pub size_bytes: u64,
+    pub file_count: u64,
+    pub folder_count: u64,
+    pub modified_at: i64,
+    pub detected_type: String,
+    pub risk: String,
+    pub owner_app: Option<String>,
+    pub confidence: u8,
+    pub is_ignored: bool,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub path: String,
+    pub name: String,
+    pub parent_path: String,
+    pub size_bytes: u64,
+    pub modified_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ScanReport {
+    pub scan_id: String,
+    pub started_at: i64,
+    pub finished_at: i64,
+    pub cancelled: bool,
+    pub targets: Vec<String>,
+    pub folders: Vec<FolderEntry>,
+    pub files: Vec<FileEntry>,
+    pub denied_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanProgress {
+    pub scan_id: String,
+    pub current_path: String,
+    pub dirs_scanned: u64,
+    pub files_seen: u64,
+    pub entries_found: u64,
+    pub done: bool,
+    pub cancelled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstalledApp {
+    pub name: String,
+    pub publisher: Option<String>,
+    pub version: Option<String>,
+    pub install_location: Option<String>,
+    pub uninstall_command: Option<String>,
+    pub estimated_size_bytes: Option<u64>,
+    pub registry_key: Option<String>,
+    pub install_date: Option<String>,
+    /// "desktop" (registry) or "store" (MSIX/Appx)
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ColumnPref {
+    pub table_id: String,
+    pub column_id: String,
+    pub width: Option<i64>,
+    pub visible: bool,
+    pub order_index: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlatformInfo {
+    pub mode: String,
+    pub is_windows: bool,
+    pub app_version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DashboardData {
+    pub drives: Vec<DriveInfo>,
+    pub last_scan_at: Option<i64>,
+    pub last_scan_id: Option<String>,
+    pub green_bytes: u64,
+    pub yellow_bytes: u64,
+    pub red_bytes: u64,
+    pub green_count: u64,
+    pub yellow_count: u64,
+    pub red_count: u64,
+    pub top_folders: Vec<FolderEntry>,
+    pub top_files: Vec<FileEntry>,
+    pub protected_areas: Vec<FolderEntry>,
+    pub denied_count: u64,
+}

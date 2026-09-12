@@ -1,0 +1,104 @@
+import { useCallback, useEffect, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isTauri } from "../lib/api";
+import { useI18n } from "../lib/i18n";
+import logo from "../assets/logo.png";
+
+export function TitleBar() {
+  const { t } = useI18n();
+  const [maximized, setMaximized] = useState(false);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    const win = getCurrentWindow();
+    win.isMaximized().then(setMaximized).catch(() => {});
+    const un = win.onResized(() => {
+      win.isMaximized().then(setMaximized).catch(() => {});
+    });
+    return () => {
+      un.then((f) => f()).catch(() => {});
+    };
+  }, []);
+
+  const onDrag = useCallback((e: React.MouseEvent) => {
+    if (!isTauri) return;
+    if (e.buttons === 1 && e.detail === 1) {
+      getCurrentWindow()
+        .startDragging()
+        .catch(() => {});
+    } else if (e.detail === 2) {
+      getCurrentWindow()
+        .toggleMaximize()
+        .catch(() => {});
+    }
+  }, []);
+
+  const win = () => getCurrentWindow();
+
+  return (
+    <div className="titlebar">
+      <div className="tb-drag" data-tauri-drag-region onMouseDown={onDrag} />
+      <div className="tb-brand">
+        <img src={logo} alt="" data-testid="app-logo-titlebar" />
+        <span className="tb-title">{t("app.name")}</span>
+        <span className="tb-tag">{t("app.tagline")}</span>
+      </div>
+      <div className="tb-spacer" />
+      <div className="tb-buttons">
+        <button
+          className="tb-btn"
+          title={t("titlebar.minimize")}
+          onClick={() => isTauri && win().minimize()}
+          aria-label={t("titlebar.minimize")}
+        >
+          <svg width="11" height="11" viewBox="0 0 11 11">
+            <path d="M0 5.5h11" stroke="currentColor" strokeWidth="1" />
+          </svg>
+        </button>
+        <button
+          className="tb-btn"
+          title={t("titlebar.maximize")}
+          onClick={() => isTauri && win().toggleMaximize()}
+          aria-label={t("titlebar.maximize")}
+        >
+          {maximized ? (
+            <svg width="11" height="11" viewBox="0 0 11 11">
+              <path
+                d="M2 3h6v6H2z M4 1h6v6"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1"
+              />
+            </svg>
+          ) : (
+            <svg width="11" height="11" viewBox="0 0 11 11">
+              <rect
+                x="1"
+                y="1"
+                width="9"
+                height="9"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1"
+              />
+            </svg>
+          )}
+        </button>
+        <button
+          className="tb-btn close"
+          title={t("titlebar.close")}
+          onClick={() => isTauri && win().close()}
+          aria-label={t("titlebar.close")}
+        >
+          <svg width="11" height="11" viewBox="0 0 11 11">
+            <path
+              d="M1 1l9 9M10 1l-9 9"
+              stroke="currentColor"
+              strokeWidth="1.1"
+            />
+          </svg>
+        </button>
+      </div>
+    </div>
+  );
+}
