@@ -11,6 +11,18 @@ export default defineConfig({
   server: {
     port: 5199,
     strictPort: true,
+    watch: {
+      // Never watch Rust build output - DLLs there can be locked by
+      // cargo/Tauri (EBUSY on Windows). Only frontend sources matter.
+      ignored: [
+        "**/src-tauri/**",
+        "**/target/**",
+        "**/.git/**",
+        "**/node_modules/**",
+        "**/test-fixtures/**",
+        "**/dist/**",
+      ],
+    },
   },
   build: {
     target: "es2021",
