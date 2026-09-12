@@ -67,16 +67,41 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
   const [exportMsg, setExportMsg] = useState("");
   const [tab, setTab] = useState<"folders" | "files" | "protected">("folders");
   const [minSize, setMinSize] = useState(800 * MB);
-  const [scope, setScope] = useState("all");
+  const [scope, setScopeState] = useState("all");
+  const [showStructural, setShowStructural] = useState(false);
+
+  const setScope = (v: string) => {
+    setScopeState(v);
+    // Keep the drive-strip highlight in sync.
+    window.dispatchEvent(new CustomEvent("dfm:scope", { detail: v }));
+  };
+
+  const saveFilters = (patch: Partial<{ ms: number; sc: string; tb: string; st: boolean }>) => {
+    setSetting(
+      "dash.filters",
+      JSON.stringify({ ms: minSize, sc: scope, tb: tab, st: showStructural, ...patch }),
+    );
+  };
 
   useEffect(() => {
     let live = true;
     getDashboard().then((d) => live && setData(d));
     getLastReport().then((r) => live && setReport(r));
+    getSetting("dash.filters").then((v) => {
+      if (!live || !v) return;
+      try {
+        const f = JSON.parse(v);
+        if (f.ms) setMinSize(f.ms);
+        if (f.sc) setScopeState(f.sc);
+        if (f.tb) setTab(f.tb);
+        if (typeof f.st === "boolean") setShowStructural(f.st);
+      } catch { /* ignore */ }
+    });
     // A drive click in the top strip stores the scope here.
     getSetting("dashScope").then((v) => {
       if (v) {
         setScope(v);
+        saveFilters({ sc: v });
         setSetting("dashScope", "");
       }
     });
@@ -87,11 +112,15 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
 
   // A drive click in the top strip narrows the scope while the page is open.
   useEffect(() => {
-    const h = (e: Event) =>
-      setScope((e as CustomEvent<string>).detail || "all");
+    const h = (e: Event) => {
+      const v = (e as CustomEvent<string>).detail || "all";
+      setScopeState(v);
+      saveFilters({ sc: v });
+    };
     window.addEventListener("dfm:scope", h);
     return () => window.removeEventListener("dfm:scope", h);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [minSize, scope, tab, showStructural]);
 
   const doExport = async (format: "txt" | "json") => {
     const path = await save({
@@ -132,7 +161,7 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
   const folderRows = (data?.top_folders ?? []).filter(
     (f) =>
       f.exists !== false &&
-      !isStructuralFolder(f.path, targets) &&
+      (showStructural || !isStructuralFolder(f.path, targets)) &&
       f.size_bytes >= minSize &&
       scopeMatches(f.path, scope),
   );
@@ -179,14 +208,20 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
     "savedgames",
   ].map((id) => ({ id, label: t(`scope.${id}`) }));
 
+  // Filter row lives inside the compact table header (items + filters +
+  // info + expand, one line).
   const filterRow = (
-    <>
+    <span className="filter-row">
       <label className="muted">{t("dash.sizeFrom")}</label>
       <select
         className="input"
         style={{ width: 90 }}
         value={minSize}
-        onChange={(e) => setMinSize(Number(e.target.value))}
+        onChange={(e) => {
+          const v = Number(e.target.value);
+          setMinSize(v);
+          saveFilters({ ms: v });
+        }}
       >
         {SIZE_OPTIONS.map((v) => (
           <option key={v} value={v}>
@@ -199,7 +234,10 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
         className="input"
         style={{ width: 150 }}
         value={scope}
-        onChange={(e) => setScope(e.target.value)}
+        onChange={(e) => {
+          setScope(e.target.value);
+          saveFilters({ sc: e.target.value });
+        }}
       >
         <option value="all">{t("scope.all")}</option>
         {driveScopes.map((s) => (
@@ -213,6 +251,17 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
           </option>
         ))}
       </select>
+      <label className="check" style={{ gap: 4 }}>
+        <input
+          type="checkbox"
+          checked={showStructural}
+          onChange={(e) => {
+            setShowStructural(e.target.checked);
+            saveFilters({ st: e.target.checked });
+          }}
+        />
+        {t("dash.showStructural")}
+      </label>
       <span className="muted">
         {tab === "files"
           ? t("dash.showingFiles", {
@@ -226,7 +275,7 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
               total: (data?.total_folders ?? 0).toLocaleString(),
             })}
       </span>
-    </>
+    </span>
   );
 
   return (
@@ -297,7 +346,10 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
           tableId="dashboard_files"
           tabs={tabs}
           activeTab={tab}
-          onTabChange={(id) => setTab(id as typeof tab)}
+          onTabChange={(id) => {
+            setTab(id as typeof tab);
+            saveFilters({ tb: id });
+          }}
           columns={fileCols}
           rows={fileRows}
           rowKey={(r) => r.path}
@@ -305,14 +357,17 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
           contextMenu={fileContextMenu(t, fileCols)}
           emptyText={t("dash.noScanView")}
           style={{ flex: 1 }}
-          info={<div className="filter-row">{filterRow}</div>}
+          headExtra={filterRow}
         />
       ) : (
         <TableShell
           tableId={tab === "folders" ? "dashboard_folders" : "dashboard_protected"}
           tabs={tabs}
           activeTab={tab}
-          onTabChange={(id) => setTab(id as typeof tab)}
+          onTabChange={(id) => {
+            setTab(id as typeof tab);
+            saveFilters({ tb: id });
+          }}
           columns={tab === "folders" ? fCols : pCols}
           rows={
             tab === "folders"
@@ -324,13 +379,8 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
           contextMenu={pathContextMenu(t, tab === "folders" ? fCols : pCols)}
           emptyText={t("dash.noScanView")}
           style={{ flex: 1 }}
-          info={
-            tab === "protected" ? (
-              t("cleanup.protectedBanner")
-            ) : (
-              <div className="filter-row">{filterRow}</div>
-            )
-          }
+          info={tab === "protected" ? t("cleanup.protectedBanner") : undefined}
+          headExtra={tab === "protected" ? undefined : filterRow}
         />
       )}
     </>

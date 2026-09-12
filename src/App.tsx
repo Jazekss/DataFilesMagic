@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getCurrentWindow, LogicalSize, LogicalPosition } from "@tauri-apps/api/window";
+import { getCurrentWindow, PhysicalSize, PhysicalPosition } from "@tauri-apps/api/window";
 import type { DriveInfo, PageId, PlatformInfo } from "./types";
 import { getDrives, getPlatformInfo, getSetting, isTauri, setSetting } from "./lib/api";
 import { I18nProvider, isLang } from "./lib/i18n";
@@ -24,6 +24,62 @@ import { Groups } from "./pages/Groups";
 import { SafeCleanup } from "./pages/SafeCleanup";
 import { Settings } from "./pages/Settings";
 import { useI18n } from "./lib/i18n";
+import { ContextMenu, type CtxItem, type CtxState } from "./components/ContextMenu";
+
+/** React-controlled inputs need the native setter + input event. */
+function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, v: string) {
+  const proto =
+    el instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+  Object.getOwnPropertyDescriptor(proto.prototype, "value")!.set!.call(el, v);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function inputMenuItems(
+  t: (k: string) => string,
+  el: HTMLInputElement | HTMLTextAreaElement,
+): CtxItem[] {
+  const start = el.selectionStart ?? 0;
+  const end = el.selectionEnd ?? 0;
+  const sel = el.value.substring(start, end);
+  const ro = el.readOnly || el.disabled;
+  return [
+    {
+      label: t("ctx.cut"),
+      disabled: ro || !sel,
+      onClick: () => {
+        navigator.clipboard?.writeText(sel);
+        setNativeValue(el, el.value.slice(0, start) + el.value.slice(end));
+        el.setSelectionRange(start, start);
+      },
+    },
+    {
+      label: t("ctx.copy"),
+      disabled: !sel,
+      onClick: () => navigator.clipboard?.writeText(sel),
+    },
+    {
+      label: t("ctx.paste"),
+      disabled: ro,
+      onClick: () => {
+        navigator.clipboard?.readText().then((txt) => {
+          setNativeValue(el, el.value.slice(0, start) + txt + el.value.slice(end));
+          el.setSelectionRange(start + txt.length, start + txt.length);
+        });
+      },
+    },
+    {
+      label: t("ctx.selectAll"),
+      disabled: !el.value,
+      onClick: () => el.select(),
+    },
+    { separator: true },
+    {
+      label: t("ctx.clear"),
+      disabled: ro || !el.value,
+      onClick: () => setNativeValue(el, ""),
+    },
+  ];
+}
 
 const PAGE_IDS: PageId[] = [
   "dashboard",
@@ -66,10 +122,9 @@ function Shell() {
     getSetting("windowState").then((v) => {
       try {
         const s = JSON.parse(v || "");
-        if (s.w > 300 && s.h > 200)
-          win.setSize(new LogicalSize(s.w, s.h));
+        if (s.w > 300 && s.h > 200) win.setSize(new PhysicalSize(s.w, s.h));
         if (Number.isFinite(s.x) && s.x > -32000 && s.x < 32000)
-          win.setPosition(new LogicalPosition(s.x, s.y));
+          win.setPosition(new PhysicalPosition(s.x, s.y));
         if (s.maximized) win.maximize();
       } catch {
         /* no saved state yet */
@@ -78,10 +133,6 @@ function Shell() {
     const save = async () => {
       try {
         const maximized = await win.isMaximized();
-        if (maximized) {
-          setSetting("windowState", JSON.stringify({ maximized: true }));
-          return;
-        }
         const size = await win.innerSize();
         const pos = await win.outerPosition();
         setSetting(
@@ -91,7 +142,7 @@ function Shell() {
             h: size.height,
             x: pos.x,
             y: pos.y,
-            maximized: false,
+            maximized,
           }),
         );
       } catch {
@@ -125,19 +176,44 @@ function Shell() {
 
   const nonWindows = platform && !platform.is_windows;
 
-  // Context menus only exist on table headers and cells.
-  // Right-click anywhere else in the app does nothing.
+  const [inputCtx, setInputCtx] = useState<CtxState | null>(null);
+  const [activeDrive, setActiveDrive] = useState<string | null>(null);
+
+  // Right-click is meaningful only on table cells/headers and text inputs.
   const guardContextMenu = (e: React.MouseEvent) => {
-    if (!(e.target as HTMLElement).closest("td, th")) {
+    const el = e.target as HTMLElement;
+    const input = el.closest("input, textarea") as
+      | HTMLInputElement
+      | HTMLTextAreaElement
+      | null;
+    if (input) {
       e.preventDefault();
+      setInputCtx({
+        x: e.clientX,
+        y: e.clientY,
+        items: inputMenuItems(t, input),
+      });
+      return;
     }
+    if (!el.closest("td, th")) e.preventDefault();
   };
+
+  // Highlight the drive chip while a drive scope is active on Dashboard.
+  useEffect(() => {
+    const h = (e: Event) => {
+      const s = (e as CustomEvent<string>).detail;
+      setActiveDrive(/^[a-z]:\\/i.test(s) ? s : null);
+    };
+    window.addEventListener("dfm:scope", h);
+    return () => window.removeEventListener("dfm:scope", h);
+  }, []);
 
   return (
     <div className="app" onContextMenu={guardContextMenu}>
       <TitleBar />
       <TopStrip
         drives={drives}
+        activeMount={activeDrive}
         onDriveClick={(mount) => {
           window.dispatchEvent(new CustomEvent("dfm:scope", { detail: mount }));
           setPage("dashboard");
@@ -163,6 +239,7 @@ function Shell() {
         </main>
       </div>
       <div className="statusbar">{t("banner.analysisOnly")}</div>
+      <ContextMenu state={inputCtx} onClose={() => setInputCtx(null)} />
     </div>
   );
 }

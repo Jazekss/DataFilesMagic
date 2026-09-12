@@ -40,6 +40,14 @@ Management arrives step by step, always behind explicit confirmation.
 - Before/after uninstall comparison
 - Undo/backup info recorded before any deletion
 
+## v0.4b - Empty folders
+- Detect "empty folder candidates": no files, or only ignorable system
+  files (desktop.ini, thumbs.db, .DS_Store, ehthumbs.db)
+- Exclude: Windows system folders, Program Files roots, active app
+  folders, private/keep-marked folders, hidden config dirs
+- Hidden/system files listed separately
+- UI placeholder tab exists under Unknown folders
+
 ## v0.5 — Move / Restore
 - Move cache/data folders to another drive
 - Junction/symlink only with explicit confirmation

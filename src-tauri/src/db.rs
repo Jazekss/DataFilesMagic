@@ -538,6 +538,7 @@ mod tests {
                 note: None,
                 exists: true,
                 last_verified_at: 0,
+                first_seen_at: None,
             }],
             files: Vec::new(),
             dirs_scanned: 5,

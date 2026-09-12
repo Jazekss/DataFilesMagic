@@ -86,6 +86,7 @@ mod tests {
                 note: None,
                 exists: true,
                 last_verified_at: 1,
+                first_seen_at: None,
             }],
             files: vec![FileEntry {
                 path: r"C:\a\b.bin".into(),

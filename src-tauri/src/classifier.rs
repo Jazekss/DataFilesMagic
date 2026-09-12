@@ -140,10 +140,28 @@ fn owner_from_path(path: &Path) -> Option<String> {
         ("starfell", "Starfell"),
         ("starsector", "Starsector"),
         ("npm", "npm"),
-        ("cargo", "cargo"),
+        ("cargo", "Rust"),
         ("pyenv", "pyenv"),
         ("nvm", "nvm"),
         ("tauri", "Tauri"),
+        // Known developer tools / dotfile folders (offline rules).
+        (".vscode", "Visual Studio Code"),
+        (".windsurf", "Windsurf"),
+        ("windsurf - next", "Windsurf"),
+        (".gradle", "Gradle"),
+        (".cargo", "Rust"),
+        (".rustup", "Rust toolchain"),
+        ("uv", "Astral uv"),
+        ("ollama", "Ollama"),
+        (".codeium", "Codeium"),
+        (".codex", "OpenAI Codex"),
+        ("lmstudio", "LM Studio"),
+        (".lmstudio", "LM Studio"),
+        ("composer", "Composer"),
+        ("npm-cache", "npm"),
+        ("pnpm-store", "pnpm"),
+        ("pip", "Python/pip"),
+        ("microsoft", "Microsoft"),
     ];
     let lower = norm(path);
     for (needle, label) in KNOWN {
@@ -392,6 +410,25 @@ mod tests {
         let c = cls(r"C:\Users\demo\AppData\Roaming\RenPy\lakeside-1489231");
         assert_eq!(c.detected_type, "renpy_saves");
         assert_eq!(c.owner_app.as_deref(), Some("lakeside"));
+    }
+
+    #[test]
+    fn dev_tool_offline_rules() {
+        for (p, owner) in [
+            (r"C:\Users\demo\.vscode", "Visual Studio Code"),
+            (r"C:\Users\demo\.windsurf", "Windsurf"),
+            (r"C:\Users\demo\.gradle", "Gradle"),
+            (r"C:\Users\demo\.cargo", "Rust"),
+            (r"C:\Users\demo\.rustup", "Rust toolchain"),
+            (r"C:\Users\demo\AppData\Local\Programs\uv", "Astral uv"),
+            (r"C:\Users\demo\.codex", "OpenAI Codex"),
+            (r"C:\Users\demo\.codeium", "Codeium"),
+            (r"C:\Users\demo\Ollama", "Ollama"),
+            (r"C:\ProgramData\NVIDIA", "NVIDIA"),
+        ] {
+            let c = cls(p);
+            assert_eq!(c.owner_app.as_deref(), Some(owner), "owner for {}", p);
+        }
     }
 
     #[test]

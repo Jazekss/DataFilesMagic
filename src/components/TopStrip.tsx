@@ -5,9 +5,11 @@ import { useI18n } from "../lib/i18n";
 export function TopStrip({
   drives,
   onDriveClick,
+  activeMount,
 }: {
   drives: DriveInfo[];
   onDriveClick?: (mount: string) => void;
+  activeMount?: string | null;
 }) {
   const { t } = useI18n();
   return (
@@ -16,7 +18,11 @@ export function TopStrip({
         const pct = d.total_bytes ? (d.used_bytes / d.total_bytes) * 100 : 0;
         return (
           <div
-            className={"drive-chip" + (onDriveClick ? " clickable" : "")}
+            className={
+              "drive-chip" +
+              (onDriveClick ? " clickable" : "") +
+              (activeMount === d.mount ? " active" : "")
+            }
             key={d.mount}
             onClick={() => onDriveClick?.(d.mount)}
             title={`${d.name} ${d.label ? `(${d.label}) ` : ""}${d.file_system}${d.is_removable ? " · removable" : ""}`}

@@ -7,7 +7,7 @@ import { TableShell } from "../components/TableShell";
 import { DetailsModal } from "../components/DetailsModal";
 import { folderColumns, pathContextMenu } from "../lib/columns";
 
-type Tab = "unknown" | "appdata" | "gamedata" | "cache" | "ignored";
+type Tab = "unknown" | "appdata" | "gamedata" | "cache" | "ignored" | "empty";
 
 export function UnknownFolders() {
   const { t } = useI18n();
@@ -44,6 +44,7 @@ export function UnknownFolders() {
     ),
     cache: live.filter((f) => f.risk === "green" && !f.is_ignored),
     ignored: folders.filter((f) => f.is_ignored),
+    empty: [],
   };
 
   const tabs = [
@@ -52,6 +53,12 @@ export function UnknownFolders() {
     { id: "gamedata", label: t("unknown.tabGameData"), count: byTab.gamedata.length },
     { id: "cache", label: t("unknown.tabCache"), count: byTab.cache.length },
     { id: "ignored", label: t("unknown.tabIgnored"), count: byTab.ignored.length },
+    {
+      id: "empty",
+      label: t("unknown.tabEmpty"),
+      count: 0,
+      disabled: true,
+    },
   ];
 
   return (

@@ -61,6 +61,8 @@ export interface DataTableProps<T> {
   info?: React.ReactNode;
   /** Double-click on a row (details dialog). */
   onRowDblClick?: (row: T) => void;
+  /** Extra row css class, e.g. "is-new" for entries first seen now. */
+  rowClassName?: (row: T) => string | undefined;
 }
 
 export function DataTable<T>({
@@ -81,6 +83,7 @@ export function DataTable<T>({
   onTabChange,
   info,
   onRowDblClick,
+  rowClassName,
 }: DataTableProps<T>) {
   const { t } = useI18n();
   const [prefs, setPrefs] = useState<Record<string, ColState>>({});
@@ -91,11 +94,8 @@ export function DataTable<T>({
     startX: number;
     startW: number;
   } | null>(null);
-  const [reorderSrc, setReorderSrc] = useState<string | null>(null);
-  const [dropSide, setDropSide] = useState<{
-    id: string;
-    side: "left" | "right";
-  } | null>(null);
+  // Drag-reorder was unstable next to column resize - columns are moved
+  // via the header menu ("Move left/right") instead.
   const wrapRef = useRef<HTMLDivElement>(null);
   const [wrapW, setWrapW] = useState(0);
   const [sort, setSort] = useState<{ col: string; dir: "asc" | "desc" } | null>(
@@ -260,39 +260,17 @@ export function DataTable<T>({
     };
   }, [drag, columns, tableId]);
 
-  // ----- drag-to-reorder (insert before/after based on cursor position) -----
-  const onHeaderDragStart = useCallback(
-    (e: React.DragEvent, id: string) => {
-      if (drag) {
-        e.preventDefault();
-        return;
-      }
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/x-dfm-col", id);
-      setReorderSrc(id);
-    },
-    [drag],
-  );
-
-  const onHeaderDrop = useCallback(
-    (e: React.DragEvent, targetId: string) => {
-      e.preventDefault();
-      const src = e.dataTransfer.getData("text/x-dfm-col") || reorderSrc;
-      const side = dropSide?.id === targetId ? dropSide.side : "left";
-      setReorderSrc(null);
-      setDropSide(null);
-      if (!src || src === targetId) return;
+  // ----- move column via header menu (stable alternative to drag) -----
+  const moveCol = useCallback(
+    (colId: string, delta: -1 | 1) => {
       const ordered = [...cols];
-      const from = ordered.findIndex((c) => c.def.id === src);
-      let to = ordered.findIndex((c) => c.def.id === targetId);
-      if (from < 0 || to < 0) return;
-      if (side === "right") to += 1;
-      const [moved] = ordered.splice(from, 1);
-      if (from < to) to -= 1;
-      ordered.splice(to, 0, moved);
+      const from = ordered.findIndex((c) => c.def.id === colId);
+      const to = from + delta;
+      if (from < 0 || to < 0 || to >= ordered.length) return;
+      [ordered[from], ordered[to]] = [ordered[to], ordered[from]];
       ordered.forEach((c, i) => persist(c.def.id, { order: i }));
     },
-    [cols, reorderSrc, dropSide, persist],
+    [cols, persist],
   );
 
   // ----- header context menu -----
@@ -331,6 +309,18 @@ export function DataTable<T>({
               persist(c.def.id, { visible: !c.visible });
             },
           })),
+        },
+        { separator: true },
+        {
+          label: t("colmenu.moveLeft"),
+          disabled: cols.findIndex((c) => c.def.id === colId) <= 0,
+          onClick: () => moveCol(colId, -1),
+        },
+        {
+          label: t("colmenu.moveRight"),
+          disabled:
+            cols.findIndex((c) => c.def.id === colId) >= cols.length - 1,
+          onClick: () => moveCol(colId, 1),
         },
         { separator: true },
         {
@@ -418,34 +408,8 @@ export function DataTable<T>({
                       (i === visibleCols.length - 1 && c.def.stickyRight
                         ? "sticky-right "
                         : "") +
-                      (dropSide?.id === c.def.id
-                        ? `drop-${dropSide.side}`
-                        : "")
+                      (sort?.col === c.def.id ? "sorted" : "")
                     }
-                    draggable
-                    onDragStart={(e) => onHeaderDragStart(e, c.def.id)}
-                    onDragOver={(e) => {
-                      if (!reorderSrc || reorderSrc === c.def.id) return;
-                      e.preventDefault();
-                      const rect = (
-                        e.currentTarget as HTMLElement
-                      ).getBoundingClientRect();
-                      const side =
-                        e.clientX > rect.left + rect.width / 2
-                          ? "right"
-                          : "left";
-                      setDropSide({ id: c.def.id, side });
-                    }}
-                    onDragLeave={() =>
-                      setDropSide((cur) =>
-                        cur?.id === c.def.id ? null : cur,
-                      )
-                    }
-                    onDrop={(e) => onHeaderDrop(e, c.def.id)}
-                    onDragEnd={() => {
-                      setReorderSrc(null);
-                      setDropSide(null);
-                    }}
                     onContextMenu={(e) => headerMenu(e, c.def.id)}
                     onClick={(e) => {
                       if ((e.target as HTMLElement).closest(".col-resizer"))
@@ -475,7 +439,7 @@ export function DataTable<T>({
                           startW: c.width,
                         });
                       }}
-                      onDragStart={(e) => e.preventDefault()}
+                      onClick={(e) => e.stopPropagation()}
                     />
                   </th>
                 );
@@ -499,6 +463,7 @@ export function DataTable<T>({
             {sortedRows.map((row) => (
               <tr
                 key={rowKey(row)}
+                className={rowClassName?.(row)}
                 onContextMenu={(e) => onRowContext(e, row, null)}
                 onDoubleClick={
                   onRowDblClick ? () => onRowDblClick(row) : undefined

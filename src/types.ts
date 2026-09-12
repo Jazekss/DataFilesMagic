@@ -27,6 +27,8 @@ export interface FolderEntry {
   note: string | null;
   exists: boolean;
   last_verified_at: number;
+  /** Scan timestamp when this path was first seen ("new" highlight). */
+  first_seen_at?: number | null;
 }
 
 export interface FileEntry {

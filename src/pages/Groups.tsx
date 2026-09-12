@@ -28,7 +28,7 @@ export function Groups() {
   const { settings } = useSettings();
   const [report, setReport] = useState<ScanReport | null>(null);
   const [roots, setRoots] = useState<string[]>([]);
-  const [custom, setCustom] = useState("");
+  const [, setCustom] = useState("");
   const [scanning, setScanning] = useState(false);
   const [tab, setTab] = useState<string>("");
   const unlisten = useRef<(() => void) | null>(null);
@@ -151,19 +151,8 @@ export function Groups() {
     >
       <span className="muted">{activeTab}</span>
       <span style={{ flex: 1 }} />
-      <input
-        className="input"
-        style={{ width: 240 }}
-        placeholder={t("groups.customPath")}
-        value={custom}
-        onChange={(e) => setCustom(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && addRoot(custom)}
-      />
-      <button className="btn" onClick={() => addRoot(custom)}>
-        {t("scan.add")}
-      </button>
       <button className="btn" onClick={browse} disabled={!isTauri}>
-        {t("scan.browse")}
+        {t("groups.addCustom")}
       </button>
       {roots.includes(activeTab ?? "") && (
         <>

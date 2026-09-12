@@ -23,7 +23,30 @@ import {
 } from "../lib/columns";
 
 const PORTABLE_KEY = "portableRoots";
+const CUSTOM_APPS_KEY = "customApps";
 type Tab = "installed" | "windows" | "games" | "portable" | "leftovers";
+
+export interface CustomApp {
+  path: string;
+  name?: string;
+  type: "program" | "game" | "portable";
+  publisher?: string;
+  note?: string;
+}
+
+function customAppEntry(c: CustomApp): FolderEntry {
+  const base = { ...portableEntry(c.path), name: c.name || portableEntry(c.path).name };
+  base.detected_type =
+    c.type === "game"
+      ? "custom_game"
+      : c.type === "portable"
+        ? "portable_app"
+        : "custom_app";
+  base.owner_app = c.name || base.name;
+  base.owner_source = "user_label";
+  base.note = c.note ?? null;
+  return base;
+}
 
 function portableEntry(p: string): FolderEntry {
   const name = p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
@@ -56,6 +79,13 @@ export function AppsGames() {
   const [portableInput, setPortableInput] = useState("");
   const [tab, setTab] = useState<Tab>("installed");
   const [detail, setDetail] = useState<FolderEntry | InstalledApp | null>(null);
+  const [customApps, setCustomApps] = useState<CustomApp[]>([]);
+  const [addOpen, setAddOpen] = useState(false);
+  const [aPath, setAPath] = useState("");
+  const [aType, setAType] = useState<CustomApp["type"]>("game");
+  const [aName, setAName] = useState("");
+  const [aPub, setAPub] = useState("");
+  const [aNote, setANote] = useState("");
 
   useEffect(() => {
     listInstalledApps().then(setApps);
@@ -68,6 +98,12 @@ export function AppsGames() {
       } catch {
         setPortable([]);
       }
+    });
+    getSetting(CUSTOM_APPS_KEY).then((v) => {
+      try {
+        const list = v ? (JSON.parse(v) as CustomApp[]) : [];
+        if (Array.isArray(list)) setCustomApps(list);
+      } catch { /* ignore */ }
     });
   }, []);
 
@@ -94,13 +130,24 @@ export function AppsGames() {
   const folders = report?.folders ?? [];
   // Games tab = game installations/profiles, never AppData save/cache
   // folders (those live under AppData -> Games).
-  const gameRows = folders.filter(
-    (f) =>
-      f.exists !== false &&
-      !f.is_ignored &&
-      (f.detected_type.includes("game") || f.detected_type === "portable_app") &&
-      !/appdata|programdata/i.test(f.path),
-  );
+  const gameRows = [
+    ...folders.filter(
+      (f) =>
+        f.exists !== false &&
+        !f.is_ignored &&
+        (f.detected_type.includes("game") ||
+          f.detected_type === "portable_app" ||
+          f.detected_type === "custom_game") &&
+        !/appdata|programdata/i.test(f.path),
+    ),
+    // Manually added games/apps always appear, even before a rescan.
+    ...customApps
+      .filter((c) => c.type !== "program")
+      .map(customAppEntry)
+      .filter(
+        (e) => !folders.some((f) => f.path.toLowerCase() === e.path.toLowerCase()),
+      ),
+  ];
   // Leftovers: ownerless lookalikes in AppData/ProgramData - never
   // structural containers, never owned app data.
   const leftoverRows = folders.filter(
@@ -227,6 +274,14 @@ export function AppsGames() {
           contextMenu={pathContextMenu(t, fCols, { info: setDetail })}
           onRowDblClick={setDetail}
           emptyText={t("apps.gamesEmpty")}
+          headExtra={
+            <>
+              <span className="spacer" />
+              <button className="btn" onClick={() => setAddOpen(true)}>
+                {t("apps.addGame")}
+              </button>
+            </>
+          }
         />
       )}
       {tab === "portable" && (
@@ -265,6 +320,96 @@ export function AppsGames() {
         onClose={() => setDetail(null)}
         onChanged={reload}
       />
+
+      {addOpen && (
+        <div className="modal-backdrop" onClick={() => setAddOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">{t("apps.addGame")}</div>
+            <div className="modal-body">
+              <div className="filter-row">
+                <input
+                  className="input grow"
+                  placeholder="D:\\Games\\MyGame"
+                  value={aPath}
+                  onChange={(e) => setAPath(e.target.value)}
+                />
+                <button
+                  className="btn"
+                  disabled={!isTauri}
+                  onClick={async () => {
+                    const p = await openDialog({ directory: true });
+                    if (typeof p === "string") setAPath(p);
+                  }}
+                >
+                  {t("scan.browse")}
+                </button>
+              </div>
+              <div className="modal-sec">{t("apps.addType")}</div>
+              <div className="filter-row">
+                {(["program", "game", "portable"] as const).map((k) => (
+                  <label className="check" key={k}>
+                    <input
+                      type="radio"
+                      name="apptype"
+                      checked={aType === k}
+                      onChange={() => setAType(k)}
+                    />
+                    {t(`apps.type.${k}`)}
+                  </label>
+                ))}
+              </div>
+              <input
+                className="input"
+                style={{ marginTop: 8 }}
+                placeholder={t("apps.addName")}
+                value={aName}
+                onChange={(e) => setAName(e.target.value)}
+              />
+              <input
+                className="input"
+                style={{ marginTop: 6 }}
+                placeholder={t("table.publisher")}
+                value={aPub}
+                onChange={(e) => setAPub(e.target.value)}
+              />
+              <input
+                className="input"
+                style={{ marginTop: 6 }}
+                placeholder={t("detail.note")}
+                value={aNote}
+                onChange={(e) => setANote(e.target.value)}
+              />
+            </div>
+            <div className="modal-foot">
+              <button className="btn" onClick={() => setAddOpen(false)}>
+                {t("detail.close")}
+              </button>
+              <button
+                className="btn primary"
+                disabled={!aPath.trim()}
+                onClick={() => {
+                  const next = [
+                    ...customApps,
+                    {
+                      path: aPath.trim(),
+                      name: aName.trim() || undefined,
+                      type: aType,
+                      publisher: aPub.trim() || undefined,
+                      note: aNote.trim() || undefined,
+                    },
+                  ];
+                  setCustomApps(next);
+                  setSetting(CUSTOM_APPS_KEY, JSON.stringify(next));
+                  setAddOpen(false);
+                  setAPath(""); setAName(""); setAPub(""); setANote("");
+                }}
+              >
+                {t("detail.saveLabel")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

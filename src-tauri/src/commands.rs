@@ -120,11 +120,67 @@ pub fn start_scan(
 
         // Post-scan: attribute folders to installed applications
         // (read-only registry + Store inventory, name/path matching,
-        // portable/game marker files).
+        // portable/game marker files). Manually added apps/games count
+        // as installed apps for ownership purposes.
         if !use_mock && platform::is_windows() {
             let mut apps = registry_apps::list_installed_apps();
             apps.extend(registry_apps::list_store_apps());
+            if let Some(v) = db.get_setting("customApps") {
+                if let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(&v) {
+                    for o in list {
+                        let loc = o["path"].as_str().map(|s| s.to_string());
+                        let name = o["name"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.to_string())
+                            .or_else(|| {
+                                loc.as_deref().and_then(|l| {
+                                    l.trim_end_matches('\\')
+                                        .rsplit('\\')
+                                        .next()
+                                        .map(|s| s.to_string())
+                                })
+                            });
+                        if let (Some(name), Some(_)) = (name, &loc) {
+                            apps.push(crate::types::InstalledApp {
+                                name,
+                                publisher: o["publisher"].as_str().map(|s| s.to_string()),
+                                version: None,
+                                install_location: loc,
+                                uninstall_command: None,
+                                estimated_size_bytes: None,
+                                registry_key: None,
+                                install_date: None,
+                                kind: "desktop".to_string(),
+                            });
+                        }
+                    }
+                }
+            }
             scanner::enrich_owners(&mut report, &apps);
+        }
+
+        // Mark entries that were not in the previous report as new.
+        if let Some(prev) = db.load_last_report() {
+            let known: std::collections::HashSet<String> =
+                prev.folders.iter().map(|f| f.path.to_lowercase()).collect();
+            let now = report.finished_at;
+            for f in &mut report.folders {
+                f.first_seen_at = if known.contains(&f.path.to_lowercase()) {
+                    prev.folders
+                        .iter()
+                        .find(|p| p.path.to_lowercase() == f.path.to_lowercase())
+                        .and_then(|p| p.first_seen_at)
+                } else {
+                    Some(now)
+                };
+            }
+        } else {
+            for f in &mut report.folders {
+                if f.first_seen_at.is_none() {
+                    f.first_seen_at = Some(report.finished_at);
+                }
+            }
         }
 
         // Persist folder results and apply ignored flags + user overrides.

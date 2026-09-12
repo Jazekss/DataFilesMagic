@@ -21,7 +21,11 @@ export function translate(
   key: string,
   vars?: Record<string, string | number>,
 ): string {
-  let s = MESSAGES[lang]?.[key] ?? MESSAGES.en[key] ?? key;
+  let s = MESSAGES[lang]?.[key];
+  if (s === undefined) {
+    if (lang !== "en") console.warn(`[i18n] missing key "${key}" for ${lang}`);
+    s = MESSAGES.en[key] ?? key;
+  }
   if (vars) {
     for (const [k, v] of Object.entries(vars)) {
       s = s.replace(new RegExp(`\\{${k}\\}`, "g"), String(v));

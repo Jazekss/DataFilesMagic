@@ -99,6 +99,7 @@ fn folder(
         note: None,
         exists: true,
         last_verified_at: 1_756_000_000,
+        first_seen_at: None,
     }
 }
 

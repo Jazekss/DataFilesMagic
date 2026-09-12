@@ -35,6 +35,7 @@ export function DetailsModal({
   const [owner, setOwner] = useState("");
   const [category, setCategory] = useState("");
   const [note, setNote] = useState("");
+  const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     if (entry && isFolder(entry)) {
@@ -77,6 +78,14 @@ export function DetailsModal({
       ],
       [t("detail.lastVerified"), fmtDate(folder.last_verified_at)],
     );
+    rows.push([
+      t("detail.classification"),
+      `${folder.detected_type} · ${folder.owner_source ?? "-"} · ${folder.confidence}%`,
+    ]);
+    rows.push([
+      t("detail.suggested"),
+      t(`detail.suggest.${folder.risk}`),
+    ]);
     if (!folder.owner_app) {
       rows.push([t("leftover.reason"), t(`leftover.${leftoverKind(folder)}`)]);
     }
@@ -155,7 +164,15 @@ export function DetailsModal({
 
           {folder && (
             <>
-              <div className="modal-sec">{t("detail.manualLabel")}</div>
+              <div
+                className="modal-sec"
+                style={
+                  folder.owner_app ? undefined : { color: "var(--accent)" }
+                }
+              >
+                {t("detail.manualLabel")}
+                {!folder.owner_app && ` ${t("detail.unknownOwner")}`}
+              </div>
               <div className="modal-form">
                 <input
                   className="input"
@@ -207,14 +224,23 @@ export function DetailsModal({
                 onClick={() => {
                   setFolderOverride(folder.path, owner, category, note).then(
                     () => {
+                      setSaved(true);
                       onChanged?.();
-                      onClose();
+                      setTimeout(() => setSaved(false), 2000);
                     },
                   );
                 }}
               >
                 {t("detail.saveLabel")}
               </button>
+              {saved && (
+                <span
+                  className="green"
+                  style={{ fontSize: 11, alignSelf: "center" }}
+                >
+                  {t("detail.savedOk")}
+                </span>
+              )}
               <button
                 className="btn"
                 onClick={() => {

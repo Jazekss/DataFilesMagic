@@ -16,6 +16,10 @@ To add one (example: German):
    ```
 5. Open a Pull Request.
 
+If a key is missing in the new language, the app falls back to English and
+logs a `[i18n] missing key` warning to the console — untranslated keys never
+break the UI.
+
 ## Rules for translators
 
 - Keep placeholders like `{count}` exactly as they are.

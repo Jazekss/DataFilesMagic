@@ -39,6 +39,9 @@ pub struct FolderEntry {
     pub exists: bool,
     #[serde(default)]
     pub last_verified_at: i64,
+    /// Scan timestamp when this path was first seen (for "new" highlight).
+    #[serde(default)]
+    pub first_seen_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

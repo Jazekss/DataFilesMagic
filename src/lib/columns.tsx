@@ -176,6 +176,7 @@ export function pathContextMenu<T extends { path: string; name: string; is_ignor
  * never a "leftover" - leftovers are ownerless lookalikes only.
  */
 export function entryStatus(r: FolderEntry): string {
+  if (r.note?.startsWith("private")) return "private";
   if (r.risk === "red") return "protected";
   if (r.is_ignored) return "ignored";
   const dt = r.detected_type;

@@ -31,8 +31,10 @@ export function Scan() {
   const [custom, setCustom] = useState("");
   const [customTargets, setCustomTargets] = useState<string[]>([]);
   const [privates, setPrivates] = useState<{ path: string; mode: string }[]>([]);
-  const [privPath, setPrivPath] = useState("");
-  const [privMode, setPrivMode] = useState("count");
+  const [restrictOpen, setRestrictOpen] = useState(false);
+  const [rPath, setRPath] = useState("");
+  const [rHide, setRHide] = useState(false);
+  const [rShowSize, setRShowSize] = useState(true);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [running, setRunning] = useState(false);
   const [report, setReport] = useState<ScanReport | null>(null);
@@ -125,14 +127,21 @@ export function Scan() {
     });
   }, []);
 
-  const addPrivate = useCallback(() => {
-    const v = privPath.trim();
-    if (!v || privates.some((x) => x.path === v)) return;
-    const next = [...privates, { path: v, mode: privMode }];
+  // Restrict dialog -> mode: hide+showSize = "count", hide+noSize = "ignore",
+  // not hidden = "noscan" (listed, contents not scanned).
+  const addRestricted = useCallback(() => {
+    const v = rPath.trim();
+    if (!v || privates.some((x) => x.path === v)) {
+      setRestrictOpen(false);
+      return;
+    }
+    const mode = rHide ? (rShowSize ? "count" : "ignore") : "noscan";
+    const next = [...privates, { path: v, mode }];
     setPrivates(next);
     setSetting("privateFolders", JSON.stringify(next));
-    setPrivPath("");
-  }, [privPath, privMode, privates]);
+    setRestrictOpen(false);
+    setRPath("");
+  }, [rPath, rHide, rShowSize, privates]);
 
   const removePrivate = useCallback((p: string) => {
     setPrivates((prev) => {
@@ -230,6 +239,17 @@ export function Scan() {
           <button className="btn" onClick={() => setChecked(new Set())}>
             {t("scan.selectNone")}
           </button>
+          <button
+            className="btn"
+            onClick={browse}
+            disabled={!isTauri}
+            title={t("scan.customPath")}
+          >
+            {t("scan.addCustom")}
+          </button>
+          <button className="btn" onClick={() => setRestrictOpen(true)}>
+            {t("scan.restrictBtn")}
+          </button>
         </div>
         <div className="panel-body" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 20px" }}>
           {targets.map((target) => (
@@ -283,26 +303,12 @@ export function Scan() {
       </div>
 
       <div className="panel">
-        <div className="panel-head">{t("scan.privateSection")}</div>
-        <div className="panel-body flex">
-          <input
-            className="input grow"
-            placeholder="D:\\Photos"
-            value={privPath}
-            onChange={(e) => setPrivPath(e.target.value)}
-          />
-          <select
-            className="input"
-            style={{ width: 200 }}
-            value={privMode}
-            onChange={(e) => setPrivMode(e.target.value)}
-          >
-            <option value="count">{t("scan.privateCount")}</option>
-            <option value="noscan">{t("scan.privateNoscan")}</option>
-            <option value="ignore">{t("scan.privateIgnore")}</option>
-          </select>
-          <button className="btn" onClick={addPrivate}>
-            {t("scan.add")}
+        <div className="panel-head">
+          {t("scan.privateSection")}
+          <span className="count">{privates.length}</span>
+          <span className="spacer" />
+          <button className="btn" onClick={() => setRestrictOpen(true)}>
+            {t("scan.restrictBtn")}
           </button>
         </div>
         {privates.length > 0 && (
@@ -357,7 +363,17 @@ export function Scan() {
                   ).length,
                 })}{" "}
                 ·{" "}
-                {t("lookup.queue", { count: lookupQueueSize() })}
+                {t("lookup.queue", { count: lookupQueueSize() })}{" "}
+                · {t("scan.restrictedCount", { count: privates.length })} ·{" "}
+                {t("scan.skippedCount", {
+                  count: report.folders.filter(
+                    (f) => f.note?.startsWith("private") || f.is_ignored,
+                  ).length,
+                })}{" "}
+                ·{" "}
+                {settings.onlineLookup
+                  ? t("lookup.enabled")
+                  : t("lookup.disabled")}
               </div>
             )}
           </div>
@@ -376,6 +392,11 @@ export function Scan() {
         tooltips={settings.tooltips}
         contextMenu={pathContextMenu(t, fCols, { info: setDetail })}
         onRowDblClick={setDetail}
+        rowClassName={(r) =>
+          r.first_seen_at && r.first_seen_at === report?.finished_at
+            ? "is-new"
+            : undefined
+        }
         style={{ flex: 1 }}
       />
       <DetailsModal
@@ -383,6 +404,70 @@ export function Scan() {
         onClose={() => setDetail(null)}
         onChanged={() => getLastReport().then(setReport)}
       />
+
+      {restrictOpen && (
+        <div className="modal-backdrop" onClick={() => setRestrictOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">{t("scan.restrictTitle")}</div>
+            <div className="modal-body">
+              <div className="filter-row">
+                <input
+                  className="input grow"
+                  placeholder="D:\\Photos"
+                  value={rPath}
+                  onChange={(e) => setRPath(e.target.value)}
+                />
+                <button
+                  className="btn"
+                  disabled={!isTauri}
+                  onClick={async () => {
+                    const p = await openDialog({ directory: true });
+                    if (typeof p === "string") setRPath(p);
+                  }}
+                >
+                  {t("scan.browse")}
+                </button>
+              </div>
+              <label className="check" style={{ marginTop: 8 }}>
+                <input
+                  type="checkbox"
+                  checked={rHide}
+                  onChange={(e) => setRHide(e.target.checked)}
+                />
+                {t("scan.restrictHide")}
+              </label>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={rShowSize}
+                  disabled={!rHide}
+                  onChange={(e) => setRShowSize(e.target.checked)}
+                />
+                {t("scan.restrictShowSize")}
+              </label>
+              <div className="muted" style={{ marginTop: 6, fontSize: 11 }}>
+                {rHide
+                  ? rShowSize
+                    ? t("scan.privateCount")
+                    : t("scan.privateIgnore")
+                  : t("scan.privateNoscan")}
+              </div>
+            </div>
+            <div className="modal-foot">
+              <button className="btn" onClick={() => setRestrictOpen(false)}>
+                {t("detail.close")}
+              </button>
+              <button
+                className="btn primary"
+                onClick={addRestricted}
+                disabled={!rPath.trim()}
+              >
+                {t("scan.add")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {report && report.denied_paths.length > 0 && (
         <div className="panel">

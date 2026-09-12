@@ -245,6 +245,7 @@ pub fn run_scan(
                 note: Some("protected - deep scan skipped".to_string()),
                 exists: true,
                 last_verified_at: 0,
+                first_seen_at: None,
             });
             continue;
         }
@@ -345,6 +346,7 @@ pub fn run_scan(
                             note: None,
                             exists: true,
                             last_verified_at: 0,
+                            first_seen_at: None,
                         });
                     }
                 }
@@ -372,6 +374,7 @@ pub fn run_scan(
                                 }),
                                 exists: true,
                                 last_verified_at: 0,
+                                first_seen_at: None,
                             });
                         }
                     } else {
@@ -697,6 +700,7 @@ mod tests {
                     note: None,
                     exists: true,
                     last_verified_at: 0,
+                    first_seen_at: None,
                 },
                 FolderEntry {
                     path: r"C:\Program Files\Steam\steamapps".into(),
@@ -715,6 +719,7 @@ mod tests {
                     note: None,
                     exists: true,
                     last_verified_at: 0,
+                    first_seen_at: None,
                 },
             ],
             ..Default::default()
@@ -749,6 +754,7 @@ mod tests {
                 note: None,
                 exists: true,
                 last_verified_at: 0,
+                first_seen_at: None,
             }],
             ..Default::default()
         };
