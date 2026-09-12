@@ -1,4 +1,5 @@
 use crate::platform;
+use crate::registry_apps;
 use crate::scanner;
 use crate::state::AppState;
 use crate::types::{
@@ -99,6 +100,13 @@ pub fn start_scan(
             scanner::run_scan(&targets, &cancel, &mut emit)
         };
         report.scan_id = sid.clone();
+
+        // Post-scan: attribute folders to installed applications
+        // (read-only registry inventory + name/path matching).
+        if !use_mock && platform::is_windows() {
+            let apps = registry_apps::list_installed_apps();
+            scanner::enrich_owners(&mut report, &apps);
+        }
 
         // Persist folder results and apply ignored flags.
         let ignored = db.ignored_paths();

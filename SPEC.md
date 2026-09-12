@@ -21,7 +21,7 @@ uninstallers or automatic online lookups.
 Windows 11-style compact dark UI (default), light theme available.
 Layout: custom title bar → drive strip → sidebar + content → status bar.
 Sections: Dashboard, Scan, Apps & Games, AppData, Large Files,
-Unknown Folders, Safe Cleanup, Settings.
+Unknown Folders, Folder Groups, Safe Cleanup, Settings.
 
 ## Scanning
 

@@ -43,6 +43,7 @@ export function DataTable<T>({
   maxHeight,
   headExtra,
   style,
+  expandable = true,
 }: {
   tableId: string;
   title?: string;
@@ -56,18 +57,36 @@ export function DataTable<T>({
   maxHeight?: number | string;
   headExtra?: React.ReactNode;
   style?: React.CSSProperties;
+  expandable?: boolean;
 }) {
   const { t } = useI18n();
   const [prefs, setPrefs] = useState<Record<string, ColState>>({});
   const [ctx, setCtx] = useState<CtxState | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const [drag, setDrag] = useState<{
     id: string;
     startX: number;
     startW: number;
   } | null>(null);
   const [reorderSrc, setReorderSrc] = useState<string | null>(null);
-  const [reorderTarget, setReorderTarget] = useState<string | null>(null);
-  const resizing = useRef(false);
+  const [dropSide, setDropSide] = useState<{
+    id: string;
+    side: "left" | "right";
+  } | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [wrapW, setWrapW] = useState(0);
+
+  // Track the scroll container's width so the table can exactly fill it
+  // (a spacer column absorbs the remainder - resizing one column never
+  // redistributes space into the others, like Windows Explorer).
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setWrapW(el.clientWidth));
+    ro.observe(el);
+    setWrapW(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
 
   // Load persisted prefs on mount.
   useEffect(() => {
@@ -122,6 +141,15 @@ export function DataTable<T>({
   }, [columns, prefs]);
 
   const visibleCols = cols.filter((c) => c.visible);
+  const sumW = visibleCols.reduce((s, c) => s + c.width, 0);
+  const spacerW = Math.max(0, wrapW - sumW);
+  // Spacer sits before a right-pinned column so that column stays last.
+  const lastSticky =
+    visibleCols.length > 0 && visibleCols[visibleCols.length - 1].def.stickyRight;
+  const spacerBeforeIndex = lastSticky
+    ? visibleCols.length - 1
+    : visibleCols.length;
+  const tableW = wrapW > 0 ? Math.max(sumW, wrapW) : sumW;
 
   // ----- width resize -----
   useEffect(() => {
@@ -140,7 +168,6 @@ export function DataTable<T>({
       }));
     };
     const up = () => {
-      resizing.current = false;
       setPrefs((prev) => {
         const cur = prev[drag.id];
         if (cur) {
@@ -164,10 +191,10 @@ export function DataTable<T>({
     };
   }, [drag, columns, tableId]);
 
-  // ----- drag-to-reorder -----
+  // ----- drag-to-reorder (insert before/after based on cursor position) -----
   const onHeaderDragStart = useCallback(
     (e: React.DragEvent, id: string) => {
-      if (resizing.current) {
+      if (drag) {
         e.preventDefault();
         return;
       }
@@ -175,27 +202,28 @@ export function DataTable<T>({
       e.dataTransfer.setData("text/x-dfm-col", id);
       setReorderSrc(id);
     },
-    [],
+    [drag],
   );
 
   const onHeaderDrop = useCallback(
     (e: React.DragEvent, targetId: string) => {
       e.preventDefault();
       const src = e.dataTransfer.getData("text/x-dfm-col") || reorderSrc;
+      const side = dropSide?.id === targetId ? dropSide.side : "left";
       setReorderSrc(null);
-      setReorderTarget(null);
+      setDropSide(null);
       if (!src || src === targetId) return;
       const ordered = [...cols];
       const from = ordered.findIndex((c) => c.def.id === src);
-      const to = ordered.findIndex((c) => c.def.id === targetId);
+      let to = ordered.findIndex((c) => c.def.id === targetId);
       if (from < 0 || to < 0) return;
+      if (side === "right") to += 1;
       const [moved] = ordered.splice(from, 1);
+      if (from < to) to -= 1;
       ordered.splice(to, 0, moved);
-      ordered.forEach((c, i) => {
-        persist(c.def.id, { order: i });
-      });
+      ordered.forEach((c, i) => persist(c.def.id, { order: i }));
     },
-    [cols, reorderSrc, persist],
+    [cols, reorderSrc, dropSide, persist],
   );
 
   // ----- header context menu -----
@@ -264,8 +292,17 @@ export function DataTable<T>({
     [contextMenu],
   );
 
+  const spacerCol = (
+    <col key="__spacer" style={{ width: spacerW }} />
+  );
+  const spacerTh = <th key="__spacer" className="spacer-th" />;
+  const spacerTd = <td key="__spacer" className="spacer-td" />;
+
   return (
-    <div className="panel" style={{ minHeight: 0, ...style }}>
+    <div
+      className={"panel" + (expanded ? " expanded" : "")}
+      style={{ minHeight: 0, ...style }}
+    >
       <div className="panel-head" style={{ position: "relative" }}>
         {title && <span>{title}</span>}
         <span className="muted" style={{ fontWeight: 400 }}>
@@ -273,57 +310,80 @@ export function DataTable<T>({
         </span>
         {headExtra}
         <span className="spacer" />
+        {expandable && (
+          <button
+            className="btn"
+            title={expanded ? t("table.collapse") : t("table.expand")}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            {expanded ? "⤡" : "⤢"}
+          </button>
+        )}
       </div>
       <div
+        ref={wrapRef}
         className="table-wrap"
-        style={maxHeight ? { maxHeight } : undefined}
+        style={maxHeight && !expanded ? { maxHeight } : undefined}
       >
-        <table className="dtable">
+        <table className="dtable" style={{ width: tableW }}>
           <colgroup>
-            {visibleCols.map((c) => (
-              <col key={c.def.id} style={{ width: c.width }} />
-            ))}
+            {visibleCols.flatMap((c, i) =>
+              i === spacerBeforeIndex && spacerW > 0
+                ? [spacerCol, <col key={c.def.id} style={{ width: c.width }} />]
+                : [<col key={c.def.id} style={{ width: c.width }} />],
+            )}
+            {spacerBeforeIndex === visibleCols.length && spacerW > 0 && spacerCol}
           </colgroup>
           <thead>
             <tr>
-              {visibleCols.map((c, i) => {
-                const isSticky = c.def.stickyRight && i === visibleCols.length - 1;
-                return (
+              {visibleCols.flatMap((c, i) => {
+                const th = (
                   <th
                     key={c.def.id}
                     className={
                       (c.def.num ? "num " : "") +
-                      (isSticky ? "sticky-right " : "") +
-                      (reorderTarget === c.def.id ? "drop-target" : "")
+                      (i === visibleCols.length - 1 && c.def.stickyRight
+                        ? "sticky-right "
+                        : "") +
+                      (dropSide?.id === c.def.id
+                        ? `drop-${dropSide.side}`
+                        : "")
                     }
                     draggable
                     onDragStart={(e) => onHeaderDragStart(e, c.def.id)}
                     onDragOver={(e) => {
+                      if (!reorderSrc || reorderSrc === c.def.id) return;
                       e.preventDefault();
-                      if (reorderSrc && reorderSrc !== c.def.id)
-                        setReorderTarget(c.def.id);
+                      const rect = (
+                        e.currentTarget as HTMLElement
+                      ).getBoundingClientRect();
+                      const side =
+                        e.clientX > rect.left + rect.width / 2
+                          ? "right"
+                          : "left";
+                      setDropSide({ id: c.def.id, side });
                     }}
                     onDragLeave={() =>
-                      setReorderTarget((cur) =>
-                        cur === c.def.id ? null : cur,
+                      setDropSide((cur) =>
+                        cur?.id === c.def.id ? null : cur,
                       )
                     }
                     onDrop={(e) => onHeaderDrop(e, c.def.id)}
                     onDragEnd={() => {
                       setReorderSrc(null);
-                      setReorderTarget(null);
+                      setDropSide(null);
                     }}
                     onContextMenu={(e) => headerMenu(e, c.def.id)}
                   >
                     <span className="th-label">{c.def.title}</span>
                     <span
                       className={
-                        "col-resizer" + (drag?.id === c.def.id ? " active" : "")
+                        "col-resizer" +
+                        (drag?.id === c.def.id ? " active" : "")
                       }
                       onMouseDown={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        resizing.current = true;
                         setDrag({
                           id: c.def.id,
                           startX: e.clientX,
@@ -334,14 +394,20 @@ export function DataTable<T>({
                     />
                   </th>
                 );
+                return i === spacerBeforeIndex && spacerW > 0
+                  ? [spacerTh, th]
+                  : [th];
               })}
+              {spacerBeforeIndex === visibleCols.length && spacerW > 0 && spacerTh}
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={visibleCols.length}>
-                  <div className="empty-state">{emptyText ?? t("table.empty")}</div>
+                <td colSpan={visibleCols.length + 1}>
+                  <div className="empty-state">
+                    {emptyText ?? t("table.empty")}
+                  </div>
                 </td>
               </tr>
             )}
@@ -350,15 +416,16 @@ export function DataTable<T>({
                 key={rowKey(row)}
                 onContextMenu={(e) => onRowContext(e, row, null)}
               >
-                {visibleCols.map((c, i) => {
+                {visibleCols.flatMap((c, i) => {
                   const text = c.def.value ? c.def.value(row) : undefined;
-                  const isSticky =
-                    c.def.stickyRight && i === visibleCols.length - 1;
-                  return (
+                  const td = (
                     <td
                       key={c.def.id}
                       className={
-                        (c.def.num ? "num " : "") + (isSticky ? "sticky-right" : "")
+                        (c.def.num ? "num " : "") +
+                        (i === visibleCols.length - 1 && c.def.stickyRight
+                          ? "sticky-right"
+                          : "")
                       }
                       title={tooltips && text ? text : undefined}
                       onContextMenu={(e) => {
@@ -369,7 +436,13 @@ export function DataTable<T>({
                       {c.def.render ? c.def.render(row) : text}
                     </td>
                   );
+                  return i === spacerBeforeIndex && spacerW > 0
+                    ? [spacerTd, td]
+                    : [td];
                 })}
+                {spacerBeforeIndex === visibleCols.length &&
+                  spacerW > 0 &&
+                  spacerTd}
               </tr>
             ))}
           </tbody>

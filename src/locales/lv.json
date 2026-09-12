@@ -10,6 +10,7 @@
   "nav.appdata": "AppData",
   "nav.largeFiles": "Lieli faili",
   "nav.unknown": "Nezināmas mapes",
+  "nav.groups": "Mapju grupas",
   "nav.cleanup": "Drošā tīrīšana",
   "nav.settings": "Iestatījumi",
 
@@ -130,6 +131,18 @@
   "largeFiles.title": "Lieli faili",
   "largeFiles.subtitle": "Faili ≥ 50 MB no pēdējās skenēšanas",
   "largeFiles.empty": "Skenēšanas rezultātu vēl nav. Palaid skenēšanu, lai redzētu lielākos failus.",
+
+  "groups.title": "Mapju grupas",
+  "groups.subtitle": "Skenēšanas rezultāti sagrupēti pēc vecākmapes. Pievieno savus sakņu ceļus.",
+  "groups.customRoots": "Pielāgoti sakņu ceļi",
+  "groups.customPath": "Pielāgota mape, piem. D:\\Games\\Saves",
+  "groups.scanThis": "Skenēt šo mapi",
+  "groups.remove": "Noņemt",
+  "groups.empty": "Skenēšanas rezultātu vēl nav. Palaid skenēšanu, lai redzētu grupas.",
+  "groups.notScanned": "Vēl nav skenēts. Palaid skenēšanu šim ceļam.",
+
+  "table.expand": "Izvērst pa visu logu",
+  "table.collapse": "Atjaunot izmēru",
 
   "unknown.title": "Nezināmas mapes",
   "unknown.subtitle": "Mapes bez skaidra īpašnieka",

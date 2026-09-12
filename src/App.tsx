@@ -19,6 +19,7 @@ import { AppsGames } from "./pages/AppsGames";
 import { AppDataPage } from "./pages/AppDataPage";
 import { LargeFiles } from "./pages/LargeFiles";
 import { UnknownFolders } from "./pages/UnknownFolders";
+import { Groups } from "./pages/Groups";
 import { SafeCleanup } from "./pages/SafeCleanup";
 import { Settings } from "./pages/Settings";
 import { useI18n } from "./lib/i18n";
@@ -68,6 +69,7 @@ function Shell() {
           {page === "appdata" && <AppDataPage />}
           {page === "largefiles" && <LargeFiles />}
           {page === "unknown" && <UnknownFolders />}
+          {page === "groups" && <Groups />}
           {page === "cleanup" && <SafeCleanup />}
           {page === "settings" && <Settings />}
         </main>

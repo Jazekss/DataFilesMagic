@@ -107,5 +107,6 @@ export type PageId =
   | "appdata"
   | "largefiles"
   | "unknown"
+  | "groups"
   | "cleanup"
   | "settings";

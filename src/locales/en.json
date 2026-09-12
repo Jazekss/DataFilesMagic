@@ -10,6 +10,7 @@
   "nav.appdata": "AppData",
   "nav.largeFiles": "Large Files",
   "nav.unknown": "Unknown Folders",
+  "nav.groups": "Folder Groups",
   "nav.cleanup": "Safe Cleanup",
   "nav.settings": "Settings",
 
@@ -130,6 +131,18 @@
   "largeFiles.title": "Large Files",
   "largeFiles.subtitle": "Files ≥ 50 MB from the latest scan",
   "largeFiles.empty": "No scan results yet. Run a scan to see largest files.",
+
+  "groups.title": "Folder Groups",
+  "groups.subtitle": "Scan results grouped by parent folder. Add custom roots to compare locations.",
+  "groups.customRoots": "Custom roots",
+  "groups.customPath": "Custom folder, e.g. D:\\Games\\Saves",
+  "groups.scanThis": "Scan this folder",
+  "groups.remove": "Remove",
+  "groups.empty": "No scan results yet. Run a scan to see grouped folders.",
+  "groups.notScanned": "Not scanned yet. Run a scan on this root.",
+
+  "table.expand": "Expand to window",
+  "table.collapse": "Restore size",
 
   "unknown.title": "Unknown Folders",
   "unknown.subtitle": "Folders without a clear owner app",

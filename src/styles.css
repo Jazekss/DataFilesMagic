@@ -397,17 +397,37 @@ label.check input { accent-color: var(--accent); }
   border-bottom: 1px solid var(--border-strong);
   /* visible separator between column headers */
   border-right: 1px solid var(--border);
-  cursor: grab;
 }
 .dtable th:last-child { border-right: none; }
-.dtable th.drop-target { box-shadow: inset 3px 0 0 var(--accent); }
+.dtable th.drop-left { box-shadow: inset 3px 0 0 var(--accent); }
+.dtable th.drop-right { box-shadow: inset -3px 0 0 var(--accent); }
 .dtable th .th-label { pointer-events: none; }
+.dtable th.spacer-th, .dtable td.spacer-td {
+  border-right: none;
+  padding: 0;
+  cursor: default;
+}
 
 .dtable tbody tr:hover td { background: var(--panel-hover); }
 
 .dtable td.num, .dtable th.num { text-align: right; }
 .dtable td .path { color: var(--muted); font-family: var(--mono); font-size: 11.5px; }
 .dtable td.mono-cell { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+
+/* Table expanded to cover the whole app window (below the title bar). */
+.panel.expanded {
+  position: fixed;
+  top: var(--titlebar-h);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 60;
+  border-radius: 0;
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
+}
+.panel.expanded .table-wrap { flex: 1; max-height: none !important; }
 
 /* Column pinned to the right edge during horizontal scroll. */
 .dtable th.sticky-right, .dtable td.sticky-right {

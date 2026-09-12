@@ -1,5 +1,5 @@
 use crate::classifier::{classify, is_protected_path};
-use crate::types::{FileEntry, FolderEntry, ScanProgress, ScanReport};
+use crate::types::{FileEntry, FolderEntry, InstalledApp, ScanProgress, ScanReport};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -372,6 +372,60 @@ pub fn run_scan(
     report
 }
 
+/// Matches scanned folders to installed applications.
+///
+/// Two read-only heuristics, applied only when the classifier left
+/// `owner_app` empty:
+///   1. the folder sits inside an app's recorded install location;
+///   2. the folder name matches an installed app's display name
+///      (normalised: lowercase alnum, min 4 chars).
+fn find_owner<'a>(path: &str, name: &str, apps: &'a [InstalledApp]) -> Option<&'a InstalledApp> {
+    let pl = path.to_lowercase().replace('/', "\\");
+    for a in apps {
+        if let Some(loc) = &a.install_location {
+            let ll = loc.trim_end_matches('\\').to_lowercase();
+            if ll.len() > 3 && pl.starts_with(&format!("{}\\", ll)) {
+                return Some(a);
+            }
+        }
+    }
+    let norm = |s: &str| -> String {
+        s.to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect()
+    };
+    let nn = norm(name);
+    if nn.len() < 4 {
+        return None;
+    }
+    for a in apps {
+        let an = norm(&a.name);
+        if an.len() >= 4 && (nn.contains(&an) || an.contains(&nn)) {
+            return Some(a);
+        }
+    }
+    None
+}
+
+/// Fills `owner_app` for unowned entries using the installed-apps list.
+/// Runs post-scan on real Windows only; mock/demo data is already owned.
+pub fn enrich_owners(report: &mut ScanReport, apps: &[InstalledApp]) {
+    for f in report.folders.iter_mut() {
+        if f.owner_app.is_some() || f.risk == "red" {
+            continue;
+        }
+        if let Some(app) = find_owner(&f.path, &f.name, apps) {
+            f.owner_app = Some(app.name.clone());
+            if f.confidence < 70 {
+                f.confidence = 70;
+            }
+            if f.detected_type == "unknown" {
+                f.detected_type = "app_data".to_string();
+            }
+        }
+    }
+}
 /// Re-checks that every entry path still exists. Entries that vanished get
 /// `exists = false` and `note = "Path not found"` instead of disappearing.
 pub fn verify_report(report: &mut ScanReport) {
@@ -449,5 +503,97 @@ mod tests {
         let report = run_scan(&[tmp.path().to_string_lossy().to_string()], &cancel, |_| {});
         assert!(report.cancelled);
         assert!(report.folders.is_empty());
+    }
+
+    fn app(name: &str, loc: Option<&str>) -> InstalledApp {
+        InstalledApp {
+            name: name.to_string(),
+            publisher: None,
+            version: None,
+            install_location: loc.map(|s| s.to_string()),
+            uninstall_command: None,
+            estimated_size_bytes: None,
+            registry_key: None,
+            install_date: None,
+            kind: "desktop".into(),
+        }
+    }
+
+    #[test]
+    fn enrich_owners_matches_by_name_and_install_location() {
+        let mut report = ScanReport {
+            folders: vec![
+                FolderEntry {
+                    path: r"C:\Users\u\AppData\Roaming\Discord".into(),
+                    name: "Discord".into(),
+                    parent_path: r"C:\Users\u\AppData\Roaming".into(),
+                    size_bytes: 0,
+                    file_count: 0,
+                    folder_count: 0,
+                    modified_at: 0,
+                    detected_type: "unknown".into(),
+                    risk: "yellow".into(),
+                    owner_app: None,
+                    confidence: 20,
+                    is_ignored: false,
+                    note: None,
+                    exists: true,
+                    last_verified_at: 0,
+                },
+                FolderEntry {
+                    path: r"C:\Program Files\Steam\steamapps".into(),
+                    name: "steamapps".into(),
+                    parent_path: r"C:\Program Files\Steam".into(),
+                    size_bytes: 0,
+                    file_count: 0,
+                    folder_count: 0,
+                    modified_at: 0,
+                    detected_type: "unknown".into(),
+                    risk: "yellow".into(),
+                    owner_app: None,
+                    confidence: 20,
+                    is_ignored: false,
+                    note: None,
+                    exists: true,
+                    last_verified_at: 0,
+                },
+            ],
+            ..Default::default()
+        };
+        let apps = vec![
+            app("Discord", Some(r"C:\Users\u\AppData\Local\Discord")),
+            app("Steam", Some(r"C:\Program Files\Steam")),
+        ];
+        enrich_owners(&mut report, &apps);
+        assert_eq!(report.folders[0].owner_app.as_deref(), Some("Discord"));
+        assert_eq!(report.folders[0].detected_type, "app_data");
+        assert_eq!(report.folders[1].owner_app.as_deref(), Some("Steam"));
+    }
+
+    #[test]
+    fn enrich_owners_never_touches_red_entries() {
+        let mut report = ScanReport {
+            folders: vec![FolderEntry {
+                path: r"C:\Windows".into(),
+                name: "Windows".into(),
+                parent_path: r"C:\".into(),
+                size_bytes: 0,
+                file_count: 0,
+                folder_count: 0,
+                modified_at: 0,
+                detected_type: "system_area".into(),
+                risk: "red".into(),
+                owner_app: None,
+                confidence: 99,
+                is_ignored: false,
+                note: None,
+                exists: true,
+                last_verified_at: 0,
+            }],
+            ..Default::default()
+        };
+        let apps = vec![app("Windows Tools", None)];
+        enrich_owners(&mut report, &apps);
+        assert!(report.folders[0].owner_app.is_none());
     }
 }
