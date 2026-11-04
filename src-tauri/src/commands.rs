@@ -137,9 +137,15 @@ pub fn start_scan(
             let pubs = crate::publishers::publisher_index(
                 &db.get_setting("publisherDb").unwrap_or_default(),
             );
+            let cache_days = sys_cache_days(&db);
+            scanner::set_sys_size_cache(load_sys_cache(&db, cache_days));
             let mut r = scanner::run_scan(
                 &targets, &private, &app_roots, &pubs, &cancel, &pause, &mut emit,
             );
+            scanner::set_sys_size_cache(None);
+            if !r.cancelled {
+                store_sys_cache(&db, &r, cache_days);
+            }
             // Post-scan: attribute folders to installed applications
             // (name/path matching, portable/game marker files, exe
             // version info, known-publisher DB).
@@ -262,6 +268,70 @@ fn last_report(state: &State<AppState>) -> Option<ScanReport> {
     cached
 }
 
+/// Days a cached system-folder size stays valid (0 = always re-measure).
+fn sys_cache_days(db: &db::Db) -> i64 {
+    db.get_setting("scan.sysCacheDays")
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .unwrap_or(7)
+        .clamp(0, 365)
+}
+
+fn load_sys_cache(
+    db: &db::Db,
+    days: i64,
+) -> Option<std::collections::HashMap<String, (u64, u64, u64, i64)>> {
+    if days <= 0 {
+        return None;
+    }
+    let raw = db.get_setting("sysSizeCache")?;
+    let all: std::collections::HashMap<String, (u64, u64, u64, i64)> =
+        serde_json::from_str(&raw).ok()?;
+    let min = now_secs() - days * 86_400;
+    Some(all.into_iter().filter(|(_, v)| v.3 >= min).collect())
+}
+
+/// Remembers freshly measured big protected folders for later scans.
+/// Cached entries keep their original timestamp, so they still expire.
+fn store_sys_cache(db: &db::Db, r: &ScanReport, days: i64) {
+    if days <= 0 {
+        return;
+    }
+    let mut all: std::collections::HashMap<String, (u64, u64, u64, i64)> = db
+        .get_setting("sysSizeCache")
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    let now = now_secs();
+    for f in &r.folders {
+        if f.risk != "red" || f.size_bytes < scanner::SYS_CACHE_MIN_BYTES {
+            continue;
+        }
+        if f.note.as_deref().is_some_and(|n| n.starts_with(scanner::SYS_CACHE_NOTE)) {
+            continue;
+        }
+        all.insert(
+            f.path.trim_end_matches('\\').to_lowercase(),
+            (f.size_bytes, f.file_count, f.folder_count, now),
+        );
+    }
+    if let Ok(j) = serde_json::to_string(&all) {
+        db.set_setting("sysSizeCache", &j);
+    }
+}
+
+/// Safe Cleanup: empties GREEN folders (contents to the Recycle Bin).
+#[tauri::command]
+pub async fn empty_green_folders(paths: Vec<String>) -> Result<crate::uninstall::CleanupReport, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::uninstall::empty_green_dirs(&paths))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Drops the cached system-folder sizes - the next scan re-measures them.
+#[tauri::command]
+pub fn clear_sys_size_cache(state: State<AppState>) {
+    state.db.set_setting("sysSizeCache", "{}");
+}
+
 /// Manual owner/category/note labels outrank every automatic signal.
 fn apply_user_overrides(report: &mut ScanReport, db: &db::Db) {
     apply_manual_overrides(report, db);
@@ -269,6 +339,8 @@ fn apply_user_overrides(report: &mut ScanReport, db: &db::Db) {
     let downloaded = db.get_setting("communityRules");
     let rules = crate::community::effective_rules(downloaded.as_deref());
     crate::community::apply(report, &rules);
+    // Children of community-labelled folders inherit that owner too.
+    scanner::attribute_system_and_parents(report);
     // Folders moved by DFM are junctions now - keep the flag fresh.
     for f in &mut report.folders {
         if !f.is_link && crate::mover::is_link(Path::new(&f.path)) {
@@ -789,23 +861,32 @@ pub async fn get_primary_profile() -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Runs the app's own uninstaller exactly as recorded in the registry -
-/// same "invoke vendor uninstall" step Geek Uninstaller performs first.
-/// The spawned process is detached; its window belongs to the vendor.
+/// Runs the app's own uninstaller - same "invoke vendor uninstall" step
+/// Geek Uninstaller performs first.
+/// `silent` (default on) uses the unattended form when the installer type
+/// is known (QuietUninstallString, MSI /qn, Inno /VERYSILENT, NSIS /S), so
+/// no vendor wizard needs clicking. Per-machine installs (HKLM entry) run
+/// elevated - one UAC prompt - otherwise MSI/Inno fail on access rights.
+/// Returns whether the silent form was used.
 #[tauri::command]
-pub async fn uninstall_app(uninstall_command: String) -> Result<(), String> {
+pub async fn uninstall_app(
+    uninstall_command: String,
+    registry_key: Option<String>,
+    silent: Option<bool>,
+) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let raw = uninstall_command.trim().to_string();
         if raw.is_empty() {
             return Err("no uninstall command".to_string());
         }
-        // cmd /C passes the recorded command line verbatim - quoted exe
-        // paths and MSI `MsiExec /X{GUID}` forms both work.
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &raw])
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        Ok(())
+        let key = registry_key.unwrap_or_default();
+        let quiet = if key.is_empty() {
+            None
+        } else {
+            crate::uninstall::quiet_uninstall_string(&key)
+        };
+        let elevate = platform::is_windows() && !key.to_uppercase().starts_with("HKCU");
+        crate::uninstall::launch_uninstaller(&raw, quiet.as_deref(), silent.unwrap_or(true), elevate)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1049,6 +1130,7 @@ pub fn set_community_rules(state: State<AppState>, json: String) -> Result<usize
     let rules = crate::community::effective_rules(Some(&json));
     if let Some(r) = state.last.lock().as_mut() {
         crate::community::apply(r, &rules);
+        scanner::attribute_system_and_parents(r);
     }
     Ok(f.rules.len())
 }

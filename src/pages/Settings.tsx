@@ -161,16 +161,23 @@ export function Settings() {
                 </select>
               </div>
               {isTauri && (
-                <div className="row">
-                  <span className="lbl muted" style={{ fontSize: 11 }}>
+                // Hint on its own line, buttons share the full block width -
+                // long translations wrap instead of overflowing the panel.
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: "4px 0" }}>
+                  <span className="muted" style={{ fontSize: 11 }}>
                     {t("settings.langHint")}
                   </span>
-                  <span className="row" style={{ gap: 6 }}>
-                    <button className="btn" onClick={() => openLangsFolder()}>
+                  <span style={{ display: "flex", gap: 6 }}>
+                    <button
+                      className="btn"
+                      style={{ flex: 1, whiteSpace: "normal", height: "auto", minHeight: 26 }}
+                      onClick={() => openLangsFolder()}
+                    >
                       {t("settings.langsFolder")}
                     </button>
                     <button
                       className="btn"
+                      style={{ flex: 1, whiteSpace: "normal", height: "auto", minHeight: 26 }}
                       onClick={() => openExternal(`${GITHUB_URL}/DataFilesMagic`)}
                     >
                       {t("settings.langContrib")}

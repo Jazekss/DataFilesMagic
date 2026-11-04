@@ -134,6 +134,8 @@ pub fn run() {
             commands::scan_relink,
             commands::relink_items,
             commands::discover_portables,
+            commands::clear_sys_size_cache,
+            commands::empty_green_folders,
             commands::online_identify,
         ])
         .run(tauri::generate_context!())

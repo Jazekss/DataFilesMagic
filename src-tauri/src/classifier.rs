@@ -301,6 +301,20 @@ pub fn classify(path: &Path, name: &str) -> Classification {
             owner_app: owner,
         };
     }
+    // Installer payload caches look like "cache" but are NOT disposable:
+    // Package Cache (WiX/Burn, Intel) holds the setup files uninstall and
+    // repair need; Adobe SLCache holds licensing. Never green.
+    {
+        let l = name.to_lowercase();
+        if l.contains("package cache") || l == "slcache" || l == "msocache" || l == "installer cache" {
+            return Classification {
+                detected_type: "installer_data".to_string(),
+                risk: Risk::Yellow,
+                confidence: 90,
+                owner_app: owner_from_path(path),
+            };
+        }
+    }
     if let Some((t, conf)) = green_name(name) {
         return Classification {
             detected_type: t.to_string(),

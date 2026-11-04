@@ -32,10 +32,26 @@ export function detailLine(v: unknown): string {
 }
 
 export function copyText(text: string) {
-  try {
-    navigator.clipboard?.writeText(text);
-  } catch {
-    /* clipboard unavailable */
+  // Fallback for webviews where the async Clipboard API is missing or
+  // rejects (no focus / permissions): a hidden textarea + execCommand.
+  const legacy = () => {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    } catch {
+      /* clipboard unavailable */
+    }
+  };
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).catch(legacy);
+  } else {
+    legacy();
   }
 }
 

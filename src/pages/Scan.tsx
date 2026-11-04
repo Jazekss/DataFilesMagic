@@ -383,13 +383,7 @@ export function Scan() {
   // Scope tabs: one per scan target; custom targets get an accent tint.
   const isCustomScope = (p: string) =>
     customTargets.some((c) => c.replace(/[\\/]+$/, "") === p.replace(/[\\/]+$/, ""));
-  const scopeTabs = [
-    {
-      id: "all",
-      label: t("scope.all"),
-      countText: String(report?.folders.length ?? 0),
-    },
-    ...(report?.targets ?? []).map((tgt) => {
+  const targetTabs = (report?.targets ?? []).map((tgt) => {
       const clean = tgt.replace(/[\\/]+$/, "");
       const prof = clean.match(/\\Users\\([^\\]+)\\AppData\\([^\\]+)$/i);
       const label = tgt === clean + "\\" || /^[a-z]:\\$/i.test(tgt)
@@ -406,10 +400,23 @@ export function Scan() {
         countText: String(rows.length),
         custom: isCustomScope(tgt),
       };
-    }),
-  ];
+    });
+  // One scanned area = one tab; "All" only appears once a second area
+  // (another drive / folder) has been scanned.
+  const scopeTabs =
+    targetTabs.length === 1
+      ? [{ ...targetTabs[0], id: "all" }]
+      : [
+          {
+            id: "all",
+            label: t("scope.all"),
+            countText: String(report?.folders.length ?? 0),
+          },
+          ...targetTabs,
+        ];
+  const activeScope = scopeTabs.some((x) => x.id === scope) ? scope : "all";
   const scopeRowsAll =
-    scope === "all"
+    activeScope === "all"
       ? (report?.folders ?? [])
       : (report?.folders ?? []).filter((f) =>
           f.path.toLowerCase().startsWith(scope.toLowerCase()),
@@ -878,7 +885,7 @@ export function Scan() {
           }
           columns={fCols}
           tabs={scopeTabs}
-          activeTab={scope}
+          activeTab={activeScope}
           onTabChange={setScope}
           rows={scopeRows}
           rowKey={(r) => r.path}
@@ -912,7 +919,7 @@ export function Scan() {
               {t("scan.viewFlat")}
             </button>
           </div>
-          <Tabs tabs={scopeTabs} active={scope} onChange={setScope} />
+          <Tabs tabs={scopeTabs} active={activeScope} onChange={setScope} />
           <div style={{ flex: 1, overflow: "auto", minHeight: 0 }}>
             {ownerGroups.map((g) => {
               const open = openGroups.has(g.owner);

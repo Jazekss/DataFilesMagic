@@ -111,6 +111,11 @@ export function AppsGames() {
   const [portable, setPortable] = useState<string[]>([]);
   const [portableInput, setPortableInput] = useState("");
   const [tab, setTab] = useState<Tab>("installed");
+  // Installed-tab filters: programs with a folder / registry-only
+  // entries (no install folder) / games. Persisted as "1"/"0".
+  const [showProg, setShowProg] = useState(true);
+  const [showReg, setShowReg] = useState(true);
+  const [showGames, setShowGames] = useState(false);
   const [detail, setDetail] = useState<FolderEntry | InstalledApp | null>(null);
   const [customApps, setCustomApps] = useState<CustomApp[]>([]);
   const [addOpen, setAddOpen] = useState(false);
@@ -164,6 +169,13 @@ export function AppsGames() {
         }
       })
       .catch(() => {});
+    getSetting("apps.filter").then((v) => {
+      if (!v) return;
+      const [p, r, g] = v.split("");
+      setShowProg(p !== "0");
+      setShowReg(r !== "0");
+      setShowGames(g === "1");
+    });
     getSetting(PORTABLE_KEY).then((v) => {
       try {
         const list = v ? (JSON.parse(v) as string[]) : [];
@@ -567,11 +579,37 @@ export function AppsGames() {
     [folders, customApps],
   );
 
+  const isRegOnly = (x: InstalledApp) => x.kind === "desktop" && !x.install_location;
+  const installedRows = enrichedApps.filter((x) =>
+    x.is_game ? showGames : isRegOnly(x) ? showReg : showProg,
+  );
+  const setFilter = (p: boolean, r: boolean, g: boolean) => {
+    setShowProg(p);
+    setShowReg(r);
+    setShowGames(g);
+    setSetting("apps.filter", `${p ? 1 : 0}${r ? 1 : 0}${g ? 1 : 0}`);
+  };
+  const filterBox = (
+    <span className="row" style={{ gap: 10, alignItems: "center" }}>
+      <label className="row" style={{ gap: 4 }} title={t("apps.fltProgHint")}>
+        <input type="checkbox" checked={showProg} onChange={(e) => setFilter(e.target.checked, showReg, showGames)} />
+        {t("apps.fltProg")} ({enrichedApps.filter((x) => !x.is_game && !isRegOnly(x)).length})
+      </label>
+      <label className="row" style={{ gap: 4 }} title={t("apps.fltRegHint")}>
+        <input type="checkbox" checked={showReg} onChange={(e) => setFilter(showProg, e.target.checked, showGames)} />
+        {t("apps.fltReg")} ({enrichedApps.filter((x) => !x.is_game && isRegOnly(x)).length})
+      </label>
+      <label className="row" style={{ gap: 4 }}>
+        <input type="checkbox" checked={showGames} onChange={(e) => setFilter(showProg, showReg, e.target.checked)} />
+        {t("apps.games")} ({enrichedApps.filter((x) => x.is_game).length})
+      </label>
+    </span>
+  );
   const tabs = [
     {
       id: "installed",
       label: t("apps.installed"),
-      count: (apps ?? []).filter((x) => !(x.is_game && x.install_location)).length,
+      count: installedRows.length,
     },
     { id: "windows", label: t("apps.store"), count: storeApps?.length ?? 0 },
     { id: "games", label: t("apps.games"), count: gameRows.length },
@@ -634,7 +672,8 @@ export function AppsGames() {
           {...shellBase}
           tableId="apps_installed"
           columns={aCols}
-          rows={enrichedApps.filter((x) => !(x.is_game && x.install_location))}
+          rows={installedRows}
+          headExtra={filterBox}
           rowKey={(r) => r.name + (r.registry_key ?? "")}
           rowClassName={(r) =>
             r.is_new

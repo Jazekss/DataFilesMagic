@@ -520,7 +520,7 @@ body {
   background: rgba(255, 208, 90, 0.045);
 }
 .dtable tr.is-registry:hover td {
-  background: rgba(255, 208, 90, 0.09);
+  background: rgba(255, 208, 90, 0.15);
 }
 .reg-tag {
   font-size: 10px;
@@ -1393,6 +1393,7 @@ a { color: var(--accent); }
 .uninst-list .tag, .relink-list .tag { margin-left: 6px; padding: 0 4px; border-radius: 3px; font-size: 10px; border: 1px solid rgba(127,127,127,.4); }
 .uninst-list .tag-saves { border-color: var(--accent); color: var(--accent); }
 .uninst-keep { max-height: 200px; overflow: auto; font-size: 12px; }
+.info-box { border: 1px solid var(--accent, #7c5cff); background: rgba(124,92,255,.08); padding: 6px 8px; border-radius: 4px; margin: 6px 0; font-size: 12px; }
 .error-box { border: 1px solid #c0392b; background: rgba(192,57,43,.08); padding: 6px 8px; border-radius: 4px; margin: 6px 0; font-size: 12px; white-space: pre-wrap; }
 .small { font-size: 11px; }
 .relink-list { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
@@ -1417,4 +1418,5 @@ a { color: var(--accent); }
 /* bigger tree toggles */
 .dtree-tw { width: 20px !important; font-size: 15px; line-height: 1; color: var(--accent); border-radius: 3px; }
 .dtree-tw:hover { background: rgba(127,127,127,.18); }
-.dtable tbody tr.is-leftover td { background: rgba(255, 208, 90, 0.045); }
+.dtable tbody tr.is-leftover td { background: rgba(255, 208, 90, 0.07); }
+.dtable tbody tr.is-leftover:hover td { background: rgba(255, 208, 90, 0.16); }

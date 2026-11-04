@@ -1151,6 +1151,240 @@
    "owner": "Enshrouded",
    "type": "game",
    "parent": "Local"
+  },
+  {
+   "folder": "Android",
+   "owner": "Android SDK",
+   "type": "app",
+   "publisher": "Google"
+  },
+  {
+   "folder": "android-sdk",
+   "owner": "Android SDK",
+   "type": "app",
+   "publisher": "Google"
+  },
+  {
+   "folder": ".android",
+   "owner": "Android SDK",
+   "type": "app",
+   "publisher": "Google"
+  },
+  {
+   "folder": ".gradle",
+   "owner": "Gradle",
+   "type": "app"
+  },
+  {
+   "folder": ".m2",
+   "owner": "Apache Maven",
+   "type": "app"
+  },
+  {
+   "folder": ".nuget",
+   "owner": "NuGet (.NET)",
+   "type": "app",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": ".dotnet",
+   "owner": ".NET SDK",
+   "type": "app",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": ".u2net",
+   "owner": "rembg (U2-Net AI models)",
+   "type": "app"
+  },
+  {
+   "folder": ".openjfx",
+   "owner": "JavaFX (OpenJFX)",
+   "type": "app"
+  },
+  {
+   "folder": ".windsurf",
+   "owner": "Windsurf",
+   "type": "app",
+   "publisher": "Codeium"
+  },
+  {
+   "folder": ".windsurf-next",
+   "owner": "Windsurf Next",
+   "type": "app",
+   "publisher": "Codeium"
+  },
+  {
+   "folder": ".codeium",
+   "owner": "Windsurf",
+   "type": "app",
+   "publisher": "Codeium"
+  },
+  {
+   "folder": ".vscode",
+   "owner": "Visual Studio Code",
+   "type": "app",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": ".cursor",
+   "owner": "Cursor",
+   "type": "app"
+  },
+  {
+   "folder": ".theia",
+   "owner": "Eclipse Theia",
+   "type": "app"
+  },
+  {
+   "folder": ".cache",
+   "owner": "Developer tool cache",
+   "type": "app"
+  },
+  {
+   "folder": ".ollama",
+   "owner": "Ollama",
+   "type": "app"
+  },
+  {
+   "folder": ".lmstudio",
+   "owner": "LM Studio",
+   "type": "app"
+  },
+  {
+   "folder": ".claude",
+   "owner": "Claude Code",
+   "type": "app",
+   "publisher": "Anthropic"
+  },
+  {
+   "folder": ".codex",
+   "owner": "Codex CLI",
+   "type": "app",
+   "publisher": "OpenAI"
+  },
+  {
+   "folder": ".docker",
+   "owner": "Docker Desktop",
+   "type": "app"
+  },
+  {
+   "folder": ".ssh",
+   "owner": "OpenSSH",
+   "type": "app"
+  },
+  {
+   "folder": ".git",
+   "owner": "Git",
+   "type": "app"
+  },
+  {
+   "folder": "Epic",
+   "owner": "Epic Games Launcher",
+   "type": "app",
+   "parent": "ProgramData",
+   "publisher": "Epic Games"
+  },
+  {
+   "folder": "Epic Games",
+   "owner": "Epic Games Launcher",
+   "type": "app",
+   "publisher": "Epic Games"
+  },
+  {
+   "folder": "Dbg",
+   "owner": "Windows Debugger (symbols)",
+   "type": "app",
+   "parent": "ProgramData",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": "Downloaded Installations",
+   "owner": "InstallShield (setup downloads)",
+   "type": "app"
+  },
+  {
+   "folder": "EFI",
+   "owner": "Windows",
+   "type": "app"
+  },
+  {
+   "folder": "Java",
+   "owner": "Java",
+   "type": "app",
+   "publisher": "Oracle"
+  },
+  {
+   "folder": "Eclipse Adoptium",
+   "owner": "Eclipse Temurin (Java)",
+   "type": "app",
+   "publisher": "Eclipse Adoptium"
+  },
+  {
+   "folder": "uTorrent.WebView2",
+   "owner": "uTorrent",
+   "type": "app"
+  },
+  {
+   "folder": "BeAnywhere Support Express",
+   "owner": "BeAnywhere Support Express",
+   "type": "app"
+  },
+  {
+   "folder": "Marvell",
+   "owner": "Marvell drivers",
+   "type": "app"
+  },
+  {
+   "folder": "GamePPSdk",
+   "owner": "GamePP",
+   "type": "app"
+  },
+  {
+   "folder": "EasyAntiCheat",
+   "owner": "Easy Anti-Cheat",
+   "type": "app",
+   "publisher": "Epic Games"
+  },
+  {
+   "folder": "EMPRESS",
+   "owner": "Game saves (EMPRESS release)",
+   "type": "game"
+  },
+  {
+   "folder": "GSE Saves",
+   "owner": "Game saves (Goldberg Steam Emulator)",
+   "type": "game"
+  },
+  {
+   "folder": "Goldberg SteamEmu Saves",
+   "owner": "Game saves (Goldberg Steam Emulator)",
+   "type": "game"
+  },
+  {
+   "folder": "pypa",
+   "owner": "Python (pip / pipx)",
+   "type": "app"
+  },
+  {
+   "folder": "pipx",
+   "owner": "Python (pip / pipx)",
+   "type": "app"
+  },
+  {
+   "folder": "CPUID",
+   "owner": "CPUID (CPU-Z / HWMonitor)",
+   "type": "app"
+  },
+  {
+   "folder": "balenaEtcher",
+   "owner": "balenaEtcher",
+   "type": "app"
+  },
+  {
+   "folder": "DEVSENSE",
+   "owner": "DEVSENSE PHP Tools",
+   "type": "app"
   }
  ]
 }

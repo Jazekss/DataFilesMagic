@@ -37,6 +37,9 @@ export function UninstallDialog({
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [report, setReport] = useState<CleanupReport | null>(null);
   const [err, setErr] = useState("");
+  // Unattended uninstall (no vendor wizard) - default on.
+  const [silent, setSilent] = useState(true);
+  const [usedSilent, setUsedSilent] = useState(false);
   const poll = useRef<number | null>(null);
 
   useEffect(() => {
@@ -85,7 +88,7 @@ export function UninstallDialog({
   const startUninstall = async () => {
     setErr("");
     try {
-      await uninstallApp(app.uninstall_command!);
+      setUsedSilent(await uninstallApp(app.uninstall_command!, app.registry_key, silent));
     } catch (e) {
       setErr(String(e));
       return;
@@ -177,15 +180,26 @@ export function UninstallDialog({
           {err && <div className="error-box">{err}</div>}
 
           {phase === "confirm" && (
-            <p>
-              {app.uninstall_command ? t("uninst.confirm") : t("uninst.noUninstaller")}
-            </p>
+            <>
+              <p>
+                {app.uninstall_command ? t("uninst.confirm") : t("uninst.noUninstaller")}
+              </p>
+              {app.uninstall_command && (
+                <label className="row" style={{ gap: 6 }}>
+                  <input type="checkbox" checked={silent} onChange={(e) => setSilent(e.target.checked)} />
+                  <span>{t("uninst.silent")}</span>
+                </label>
+              )}
+              {app.uninstall_command && !app.registry_key?.toUpperCase().startsWith("HKCU") && (
+                <p className="muted small">{t("uninst.adminNote")}</p>
+              )}
+            </>
           )}
 
           {phase === "running" && (
             <>
               <div className="progress indeterminate"><div /></div>
-              <p>{t("uninst.waiting")}</p>
+              <p>{usedSilent ? t("uninst.waitingSilent") : t("uninst.waiting")}</p>
             </>
           )}
 
@@ -268,6 +282,7 @@ export function UninstallDialog({
                   </a>
                 </p>
               )}
+              {report.elevated && <p className="muted small">{t("uninst.elevated")}</p>}
               {report.errors.length > 0 && (
                 <div className="error-box">
                   {report.errors.map((e, i) => (

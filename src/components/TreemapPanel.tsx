@@ -74,6 +74,28 @@ export function TreemapPanel({
     };
   }, [root]);
 
+  // A folder picked in the tree above: drill the treemap into it so the
+  // blocks always show the selected folder's contents. A file or an empty
+  // folder focuses its parent instead (its block stays highlighted).
+  useEffect(() => {
+    if (!tree || !selected) return;
+    const n = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
+    const chain: TreeNode[] = [];
+    let cur = tree;
+    for (let guard = 0; guard < 64 && n(cur.path) !== selected; guard++) {
+      const next = cur.children.find(
+        (c) => c.is_dir && (n(c.path) === selected || selected.startsWith(n(c.path) + "\\")),
+      );
+      if (!next) break;
+      chain.push(next);
+      cur = next;
+    }
+    while (chain.length > 0 && chain[chain.length - 1].children.length === 0) chain.pop();
+    setStack((prev) =>
+      prev.length === chain.length && prev.every((x, i) => x === chain[i]) ? prev : chain,
+    );
+  }, [selected, tree]);
+
   const focus = stack.length > 0 ? stack[stack.length - 1] : tree;
 
   return (
@@ -83,7 +105,12 @@ export function TreemapPanel({
           className="btn"
           style={{ padding: "0 8px", fontSize: 11 }}
           disabled={stack.length === 0}
-          onClick={() => setStack((s) => s.slice(0, -1))}
+          onClick={() => {
+            const next = stack.slice(0, -1);
+            setStack(next);
+            const up = next.length > 0 ? next[next.length - 1] : tree;
+            if (up) onFocus?.(up);
+          }}
           title={t("browse.up")}
         >
           ↑

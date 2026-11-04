@@ -172,9 +172,22 @@ export async function getPrimaryProfile(): Promise<string> {
 }
 
 /** Runs the app's recorded uninstall command (detached). */
-export async function uninstallApp(uninstallCommand: string): Promise<void> {
-  if (!isTauri) return;
-  return invoke("uninstall_app", { uninstallCommand });
+/** Safe Cleanup: empties GREEN folders (contents to the Recycle Bin). */
+export async function emptyGreenFolders(paths: string[]): Promise<CleanupReport> {
+  if (!isTauri)
+    return { deleted: paths, kept: [], keep_folder: null, reg_backup: null, errors: [], freed_bytes: 0 };
+  return invoke("empty_green_folders", { paths });
+}
+
+/** Runs the vendor uninstaller (silent + elevated when possible).
+ *  Resolves to true when the unattended form was used. */
+export async function uninstallApp(
+  uninstallCommand: string,
+  registryKey?: string | null,
+  silent = true,
+): Promise<boolean> {
+  if (!isTauri) return silent;
+  return invoke("uninstall_app", { uninstallCommand, registryKey: registryKey ?? null, silent });
 }
 
 /** Moves a folder to destRoot and leaves a junction at the old path. */

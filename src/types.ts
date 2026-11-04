@@ -140,6 +140,9 @@ export interface CleanupReport {
   keep_folder: string | null;
   reg_backup: string | null;
   errors: string[];
+  elevated?: boolean;
+  freed_bytes?: number;
+  skipped_bytes?: number;
 }
 
 export interface RelinkItem {

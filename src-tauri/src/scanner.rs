@@ -85,6 +85,34 @@ struct WalkStats {
     folders: u64,
 }
 
+/// Cached sizes of protected system folders (`C:\Windows`, WindowsApps,
+/// ProgramData\Microsoft...): lowercase path -> (bytes, files, folders,
+/// measured_at). Windows keeps no folder sizes anywhere, so every tool
+/// (Explorer properties, `dir /s`) walks all files - for C:\Windows that is
+/// ~300k files on every scan. The scan reuses a recent measurement instead
+/// and only re-walks after the cache expires (setting `scan.sysCacheDays`).
+static SYS_SIZE_CACHE: std::sync::RwLock<Option<HashMap<String, (u64, u64, u64, i64)>>> =
+    std::sync::RwLock::new(None);
+/// Red folders below this size are cheap to walk - never cached.
+pub const SYS_CACHE_MIN_BYTES: u64 = 500 * 1024 * 1024;
+
+/// Installs the cache used by the next scan (`None` = always measure).
+pub fn set_sys_size_cache(map: Option<HashMap<String, (u64, u64, u64, i64)>>) {
+    *SYS_SIZE_CACHE.write().unwrap() = map;
+}
+
+fn cached_sys_size(lower: &str) -> Option<(u64, u64, u64, i64)> {
+    SYS_SIZE_CACHE
+        .read()
+        .ok()?
+        .as_ref()?
+        .get(lower.trim_end_matches('\\'))
+        .copied()
+}
+
+/// Note text marking a size that came from the cache.
+pub const SYS_CACHE_NOTE: &str = "protected - size from cache";
+
 /// Blocks while `pause` is set, emitting progress so the UI shows the
 /// paused state. Returns false when the scan was cancelled while paused.
 fn wait_while_paused(
@@ -489,6 +517,27 @@ fn process_dir(path: &Path, depth: u8, ctx: &mut ScanCtx) -> Option<WalkStats> {
         // Protected areas are never itemized, but their real size is
         // still measured so the user sees what they occupy (e.g. the
         // WindowsApps or Windows folder totals).
+        if let Some((size, files, folders, at)) = cached_sys_size(&lower) {
+            let stats = WalkStats { size, files, folders };
+            ctx.dirs.fetch_add(folders + 1, Ordering::Relaxed);
+            ctx.files_seen.fetch_add(files, Ordering::Relaxed);
+            push_entry(
+                ctx,
+                path,
+                name,
+                &c,
+                &stats,
+                Some(format!(
+                    "{SYS_CACHE_NOTE} ({})",
+                    chrono::DateTime::from_timestamp(at, 0)
+                        .map(|d| d.format("%Y-%m-%d").to_string())
+                        .unwrap_or_default()
+                )),
+                false,
+                "rules",
+            );
+            return Some(stats);
+        }
         let mut l_denied = Vec::new();
         let stats = measure_dir(
             path,
@@ -1214,6 +1263,12 @@ pub fn enrich_owners(
         if f.owner_app.is_some() || f.risk == "red" {
             continue;
         }
+        // Windows' own folders / structural containers (Desktop, Temp,
+        // Users...) are labelled by `attribute_system_and_parents` - an
+        // exe lying on the Desktop must not make it a "portable app".
+        if system_kind(&f.path.to_lowercase().replace('/', "\\")).is_some() {
+            continue;
+        }
         if let Some((app, conf, source)) = find_owner(&f.path, &f.name, &idx, pubs) {
             // A folder named after the publisher ("Adobe", "NVIDIA
             // Corporation") is shared by all that vendor's products - it
@@ -1307,6 +1362,7 @@ pub fn enrich_owners(
             f.detected_type = "installer_data".to_string();
         }
     }
+    attribute_system_and_parents(report);
     // Vendor grouping: "NVIDIA App", "NVIDIA FrameView SDK", "NVIDIA
     // Corporation" all roll up under the canonical "NVIDIA" group, same
     // for every known publisher in the database. Unknown owners keep
@@ -1317,6 +1373,123 @@ pub fn enrich_owners(
             {
                 f.owner_vendor = Some(vendor);
             }
+        }
+    }
+}
+
+/// Owner label for Windows' own folders.
+pub const SYSTEM_OWNER: &str = "Windows";
+
+/// Windows system folders: `Some(true)` = system data (children inherit
+/// the label), `Some(false)` = structural container (Users, AppData,
+/// Program Files...) - labelled "Windows" but children keep their own
+/// owners. `None` = not a system path.
+pub(crate) fn system_kind(lower: &str) -> Option<bool> {
+    let p = lower.trim_end_matches('\\');
+    let segs: Vec<&str> = p.split('\\').filter(|s| !s.is_empty()).collect();
+    match segs.as_slice() {
+        [_, "windows" | "$recycle.bin" | "system volume information" | "recovery"
+            | "perflogs" | "$windows.~bt" | "$windows.~ws" | "$winreagent"
+            | "windows.old" | "msocache" | "onedrivetemp" | "config.msi" | "efi" | "boot"] => Some(true),
+        [_, "program files" | "program files (x86)", "common files", "system" | "microsoft shared" | "services" | "speechengines"] => Some(true),
+        [_, "programdata", "microsoft" | "package cache" | "packages"
+            | "windows" | "ssh" | "usoshared" | "usoprivate" | "regid.1991-06.com.microsoft"] => Some(true),
+        [_, "program files" | "program files (x86)", "windowsapps" | "windows defender"
+            | "windows defender advanced threat protection" | "windows mail"
+            | "windows media player" | "windows nt" | "windows photo viewer"
+            | "windows portable devices" | "windows security" | "windows sidebar"
+            | "windowspowershell" | "internet explorer" | "microsoft update health tools"
+            | "modifiablewindowsapps" | "reference assemblies" | "msbuild"
+            | "uninstall information" | "installshield installation information"] => Some(true),
+        [_, "users", _, "appdata", "local", "packages" | "microsoft" | "package cache"
+            | "temp" | "connecteddevicesplatform" | "d3dscache" | "crashdumps"
+            | "publishers" | "comms" | "history" | "virtualstore" | "microsoft_corporation"] => Some(true),
+        [_, "users", _, "appdata", "roaming", "microsoft"] => Some(true),
+        [_, "users", _, "appdata", "locallow", "microsoft"] => Some(true),
+        [_, "users", "default" | "default user" | "all users"] => Some(true),
+        [_, "users"] => Some(false),
+        [_, "users", _] => Some(false),
+        [_, "users", "public", _] => Some(false),
+        [_, "users", _, "appdata"] => Some(false),
+        [_, "users", _, "appdata", "local" | "roaming" | "locallow"] => Some(false),
+        [_, "users", _, "documents" | "saved games" | "downloads" | "desktop"
+            | "pictures" | "music" | "videos" | "favorites" | "links" | "contacts"
+            | "searches" | "3d objects" | "onedrive"] => Some(false),
+        [_, "users", _, "documents", "my games"] => Some(false),
+        [_, "programdata" | "program files" | "program files (x86)"] => Some(false),
+        [_, "program files" | "program files (x86)", "common files"] => Some(false),
+        _ => None,
+    }
+}
+
+/// Second pass over a scan report:
+/// 1. Windows' own folders and the structural containers get the
+///    `SYSTEM_OWNER` label (so they stop showing as "no owner").
+/// 2. Any still-ownerless folder inherits the owner of its nearest owned
+///    ancestor in the report (`Microsoft Office\root\vfs`,
+///    `Eclipse Adoptium\jdk-21`, `Windows Kits\10\Lib`) - except through
+///    structural containers, whose children are separate programs.
+pub fn attribute_system_and_parents(report: &mut ScanReport) {
+    use std::collections::HashMap;
+    for f in report.folders.iter_mut() {
+        if f.owner_app.is_some() && f.owner_source.as_deref() != Some("publisher_db") {
+            continue;
+        }
+        let lower = f.path.to_lowercase().replace('/', "\\");
+        if let Some(inherit) = system_kind(&lower) {
+            if f.owner_app.is_some() && !inherit {
+                continue;
+            }
+            f.owner_app = Some(SYSTEM_OWNER.to_string());
+            f.owner_source = Some(if inherit { "system" } else { "system_container" }.to_string());
+            if f.confidence < 90 {
+                f.confidence = 90;
+            }
+        }
+    }
+    // Shortest paths first so a parent is resolved before its children.
+    let mut order: Vec<usize> = (0..report.folders.len()).collect();
+    order.sort_by_key(|&i| report.folders[i].path.len());
+    let mut owned: HashMap<String, (String, String, Option<String>)> = HashMap::new();
+    for i in order {
+        let f = &report.folders[i];
+        let key = f.path.trim_end_matches('\\').to_lowercase().replace('/', "\\");
+        if let Some(o) = &f.owner_app {
+            if f.owner_source.as_deref() != Some("system_container") {
+                owned.insert(
+                    key,
+                    (o.clone(), f.owner_source.clone().unwrap_or_default(), f.owner_vendor.clone()),
+                );
+            }
+            continue;
+        }
+        let mut cur = key.as_str();
+        let mut found: Option<(String, String, Option<String>)> = None;
+        while let Some(pos) = cur.rfind('\\') {
+            cur = &cur[..pos];
+            let l = format!("{cur}\\");
+            if system_kind(&l) == Some(false) {
+                break;
+            }
+            if let Some(o) = owned.get(cur) {
+                found = Some(o.clone());
+                break;
+            }
+        }
+        if let Some((o, src, vendor)) = found {
+            let f = &mut report.folders[i];
+            f.owner_app = Some(o.clone());
+            if f.owner_vendor.is_none() {
+                f.owner_vendor = vendor.clone();
+            }
+            f.owner_source = Some(if src == "system" { "system".into() } else { "parent".into() });
+            if f.confidence < 60 {
+                f.confidence = 60;
+            }
+            if f.detected_type == "unknown" {
+                f.detected_type = "app_data".to_string();
+            }
+            owned.insert(key, (o, src, vendor));
         }
     }
 }
@@ -2074,6 +2247,39 @@ is_new: false,
         };
         let apps = vec![app("Windows Tools", None)];
         enrich_owners(&mut report, &apps, &[]);
-        assert!(report.folders[0].owner_app.is_none());
+        // Never attributed to an installed app - only the system label.
+        assert_eq!(report.folders[0].owner_app.as_deref(), Some(SYSTEM_OWNER));
+        assert_eq!(report.folders[0].owner_source.as_deref(), Some("system"));
+    }
+
+    #[test]
+    fn system_and_parent_attribution() {
+        let mk = |p: &str, owner: Option<&str>| {
+            let mut f = fe(p, p.rsplit('\\').next().unwrap(), &p[..p.rfind('\\').unwrap()], 1);
+            f.owner_app = owner.map(String::from);
+            f.owner_source = owner.map(|_| "rules".to_string());
+            f
+        };
+        let mut report = ScanReport {
+            folders: vec![
+                mk(r"C:\Program Files", None),
+                mk(r"C:\Program Files\Eclipse Adoptium", Some("Eclipse Adoptium")),
+                mk(r"C:\Program Files\Eclipse Adoptium\jdk-21", None),
+                mk(r"C:\Program Files\Eclipse Adoptium\jdk-21\lib", None),
+                mk(r"C:\Program Files\Unknown Thing", None),
+                mk(r"C:\Users\jan\AppData\Local\Temp", None),
+                mk(r"C:\Users\jan\Desktop", None),
+            ],
+            ..Default::default()
+        };
+        attribute_system_and_parents(&mut report);
+        let o = |i: usize| report.folders[i].owner_app.clone();
+        assert_eq!(o(0).as_deref(), Some(SYSTEM_OWNER));
+        assert_eq!(o(2).as_deref(), Some("Eclipse Adoptium"));
+        assert_eq!(o(3).as_deref(), Some("Eclipse Adoptium"));
+        // Children of a structural container never inherit its label.
+        assert_eq!(o(4), None);
+        assert_eq!(o(5).as_deref(), Some(SYSTEM_OWNER));
+        assert_eq!(report.folders[6].owner_source.as_deref(), Some("system_container"));
     }
 }

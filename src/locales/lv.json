@@ -607,5 +607,20 @@
   "largeFiles.cat.installer": "Instalatori",
   "largeFiles.cat.game": "Spēļu dati",
   "largeFiles.cat.vm": "Virtuālie diski",
-  "largeFiles.cat.other": "Citi"
+  "largeFiles.cat.other": "Citi",
+  "apps.fltProg": "Programmas",
+  "apps.fltProgHint": "Instalētās programmas ar instalācijas mapi",
+  "apps.fltReg": "Tikai reģistra ieraksti",
+  "apps.fltRegHint": "Atinstalēšanas ieraksti bez zināmas instalācijas mapes (runtime, draiveri, komponentes)",
+  "uninst.silent": "Atinstalēt klusi (nav jāklikšķina atinstalētāja vednis)",
+  "uninst.adminNote": "Instalēts visiem lietotājiem - Windows vienreiz prasīs administratora atļauju.",
+  "uninst.waitingSilent": "Atinstalē fonā... Šis logs turpinās pats, kad programma būs noņemta.",
+  "uninst.elevated": "Dažiem vienumiem vajadzēja administratora tiesības - tie noņemti ar tavu atļauju.",
+  "cleanup.cleanOne": "Iztīrīt (saturu uz Atkritni)",
+  "cleanup.cleanAll": "Iztīrīt visu ({n} · {size})",
+  "cleanup.confirmTitle": "Iztīrīt mapes",
+  "cleanup.confirmText": "Iztukšot {n} mapi(-es), kopā {size}? Mapes paliek, to saturs aiziet uz Atkritni.",
+  "cleanup.confirmSafety": "Tiek pieņemtas tikai ZAĻĀS mapes (temp, kešatmiņa, avāriju dumpi) - katrs ceļš tiek pārbaudīts vēlreiz. Lietošanā esošie faili tiek izlaisti.",
+  "cleanup.done": "Iztīrītas {n} mapes, atbrīvoti {size}.",
+  "cleanup.inUse": "{size} palika (faili tiek lietoti)"
 }

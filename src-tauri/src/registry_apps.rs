@@ -48,7 +48,7 @@ mod imp {
     /// Derives the install dir when the `InstallLocation` value is missing:
     /// `DisplayIcon` and `UninstallString` usually point at an exe inside
     /// the app folder (e.g. `<dir>\app.exe` or `<dir>\unins000.exe`).
-    fn derive_location(sub: &RegKey) -> Option<String> {
+    pub(super) fn derive_location(sub: &RegKey) -> Option<String> {
         for val in ["DisplayIcon", "UninstallString"] {
             let Ok(raw) = sub.get_value::<String, _>(val) else {
                 continue;
@@ -73,8 +73,8 @@ mod imp {
                 .file_stem()
                 .map(|n| n.to_string_lossy().to_lowercase())
                 .unwrap_or_default();
-            if (dir_name.starts_with("unins")
-                || exe_stem.starts_with("unins"))
+            let _ = &exe_stem;
+            if dir_name.starts_with("unins")
                 && dir.parent().map(|p| p.is_dir()).unwrap_or(false)
             {
                 dir = dir.parent().unwrap();
@@ -88,6 +88,48 @@ mod imp {
             }
         }
         None
+    }
+
+    /// Last path segment is a generic container (Program Files, Apps...).
+    pub(super) fn is_generic_dir(dir: &str) -> bool {
+        let dn: String = std::path::Path::new(dir)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect();
+        dn.len() < 3
+            || [
+                "programfiles", "programfilesx86", "programdata", "windows",
+                "users", "commonfiles", "system32", "syswow64", "appdata",
+                "local", "roaming", "locallow", "documents", "public",
+                "desktop", "downloads", "tools", "programs", "software",
+                "games", "apps", "app",
+            ]
+            .contains(&dn.as_str())
+    }
+
+    /// `UninstallString` points at an `unins*` / `uninstall*` exe inside
+    /// `dir` (or its `Uninstall` subfolder).
+    pub(super) fn uninstaller_in(sub: &RegKey, dir: &str) -> bool {
+        let Ok(raw) = sub.get_value::<String, _>("UninstallString") else {
+            return false;
+        };
+        // Only the exe path - arguments like "/currentuser" must not count.
+        let Some(exe) = cmd_exe(&raw) else {
+            return false;
+        };
+        let low = exe.to_lowercase().replace('/', "\\");
+        let d = dir.to_lowercase();
+        let Some(rest) = low
+            .trim_start_matches('"')
+            .strip_prefix(&format!("{}\\", d.trim_end_matches('\\')))
+        else {
+            return false;
+        };
+        let rest = rest.strip_prefix("uninstall\\").unwrap_or(rest);
+        !rest.contains('\\') && (rest.starts_with("unins") || rest.starts_with("uninstall"))
     }
 
     /// A stated/derived location that is a generic container
@@ -192,8 +234,18 @@ mod imp {
                     && std::path::Path::new(s.trim()).is_dir()
                     && !is_installer_cache_dir(s)
             })
-            .or_else(|| derive_location(sub))
-            .and_then(|d| refine_location(&name, d));
+            .and_then(|d| refine_location(&name, d))
+            .or_else(|| {
+                let d = derive_location(sub)?;
+                // A dir holding the app's own uninstaller is its install
+                // root even when the folder name differs from the product
+                // ("X:\Apps\OllamaApp" for "Ollama version 0.30.6").
+                if uninstaller_in(sub, &d) && !is_generic_dir(&d) {
+                    Some(d)
+                } else {
+                    refine_location(&name, d)
+                }
+            });
         if !has_uninstall && install_location.is_none() && size_kb == 0 {
             return None;
         }
@@ -593,3 +645,4 @@ pub fn list_launcher_games() -> Vec<InstalledApp> {
 pub fn list_registry_orphans() -> Vec<InstalledApp> {
     Vec::new()
 }
+

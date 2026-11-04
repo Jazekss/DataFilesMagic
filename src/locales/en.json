@@ -607,5 +607,20 @@
   "largeFiles.cat.installer": "Installers",
   "largeFiles.cat.game": "Game data",
   "largeFiles.cat.vm": "Virtual disks",
-  "largeFiles.cat.other": "Other"
+  "largeFiles.cat.other": "Other",
+  "apps.fltProg": "Programs",
+  "apps.fltProgHint": "Installed programs with an install folder",
+  "apps.fltReg": "Registry entries only",
+  "apps.fltRegHint": "Uninstall entries with no known install folder (runtimes, drivers, components)",
+  "uninst.silent": "Uninstall silently (no installer wizard to click through)",
+  "uninst.adminNote": "Installed for all users - Windows will ask for administrator permission once.",
+  "uninst.waitingSilent": "Uninstalling in the background... This window continues by itself when the program is gone.",
+  "uninst.elevated": "Some items needed administrator rights and were removed with your permission.",
+  "cleanup.cleanOne": "Clean (contents to Recycle Bin)",
+  "cleanup.cleanAll": "Clean all ({n} · {size})",
+  "cleanup.confirmTitle": "Clean folders",
+  "cleanup.confirmText": "Empty {n} folder(s), {size} in total? The folders stay; their contents go to the Recycle Bin.",
+  "cleanup.confirmSafety": "Only GREEN folders (temp, caches, crash dumps) are accepted - every path is checked again before anything is removed. Files in use are skipped.",
+  "cleanup.done": "Cleaned {n} folder(s), freed {size}.",
+  "cleanup.inUse": "{size} left (files in use)"
 }
