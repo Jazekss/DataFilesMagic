@@ -958,6 +958,16 @@ pub fn run_scan(
     report
 }
 
+/// Generic folder names that must never be fuzzy-matched to an app.
+const FUZZY_STOP: &[&str] = &[
+    "application", "applications", "base", "setup", "data", "common", "shared",
+    "config", "cache", "update", "updater", "updates", "service", "services",
+    "helper", "tools", "runtime", "client", "launcher", "plugins", "studio",
+    "system", "temp", "logs", "backup", "settings", "user", "users", "default",
+    "local", "global", "program", "programs", "install", "installer", "web",
+    "desktop", "driver", "drivers", "packages", "package", "library", "lib",
+];
+
 /// Pre-normalised view of one installed app so `find_owner` does not
 /// rebuild lowercase/stripped strings for every folder × app pair.
 struct OwnerIdx<'a> {
@@ -1039,12 +1049,39 @@ fn find_owner<'a>(
             ));
         }
     }
+    // Reverse-DNS / bundle ids: "com.aidevstudio.desktop", "jan.ai.app"
+    // -> try each meaningful token against the app names.
+    if name.contains('.') {
+        const NOISE: &[&str] = &[
+            "com", "org", "net", "io", "app", "apps", "desktop", "ai", "dev", "www",
+            "co", "inc", "ltd", "exe", "local", "electron",
+        ];
+        for tok in name.split('.') {
+            let tn = norm_key(tok);
+            if tn.len() < 3 || NOISE.contains(&tn.as_str()) {
+                continue;
+            }
+            for e in idx {
+                if e.norm_name == tn {
+                    return Some((e.app, 75, "registry_name"));
+                }
+            }
+        }
+    }
     for e in idx {
         if let Some(pn) = &e.norm_publisher {
             if *pn == nn && nn.len() >= 4 {
                 return Some((e.app, 70, "publisher"));
             }
         }
+    }
+    // Env-paths caches ("prisma-nodejs", "claude-cli-nodejs") belong to
+    // the tool named before the suffix, not to Node.js itself.
+    if nn.ends_with("nodejs") && nn.len() > 6 {
+        return None;
+    }
+    if FUZZY_STOP.contains(&nn.as_str()) {
+        return None;
     }
     if nn.len() >= 4 {
         // A folder literally named after a vendor ("Adobe", "Microsoft")
@@ -1054,7 +1091,22 @@ fn find_owner<'a>(
         if !nn_is_vendor {
             for e in idx {
                 let an = &e.norm_name;
-                if an.len() >= 4 && (nn.contains(an) || an.contains(&nn)) {
+                // Prefix match only, and the shorter name must cover at
+                // least half of the longer one: "aidevstudiotheia" ->
+                // "AI Dev Studio" yes; "application" -> "...Application
+                // Compatibility Fix Database" no; "microsoftvisualstudio"
+                // -> "VS 2010 Tools for Office Runtime" no.
+                // Folder shorter than the app name ("microsoftvisualstudio"
+                // vs "...studiocode") must cover >= 85% - otherwise it is
+                // a family/vendor folder, not this product.
+                let folder_shorter = nn.len() < an.len();
+                let (short, long) = if folder_shorter { (&nn, an) } else { (an, &nn) };
+                let enough = if folder_shorter {
+                    short.len() * 100 >= long.len() * 85
+                } else {
+                    short.len() * 2 >= long.len()
+                };
+                if an.len() >= 4 && long.starts_with(short.as_str()) && enough {
                     return Some((
                         e.app,
                         60,
@@ -1148,7 +1200,9 @@ pub fn enrich_owners(
         .iter()
         .map(|a| OwnerIdx {
             app: a,
-            norm_name: norm_key(&a.name),
+            // "7-Zip 26.03 (x64)" -> "7zip": versions never appear in
+            // folder names and broke exact matches.
+            norm_name: norm_key(&crate::uninstall::base_name(&a.name)),
             norm_publisher: a.publisher.as_deref().map(norm_key),
             norm_loc: a
                 .install_location
@@ -1161,7 +1215,31 @@ pub fn enrich_owners(
             continue;
         }
         if let Some((app, conf, source)) = find_owner(&f.path, &f.name, &idx, pubs) {
-            f.owner_app = Some(app.name.clone());
+            // A folder named after the publisher ("Adobe", "NVIDIA
+            // Corporation") is shared by all that vendor's products - it
+            // belongs to the vendor, not to one random product, unless
+            // the vendor has exactly one installed app.
+            // Same vendor = publisher names sharing a prefix ("Adobe" /
+            // "Adobe Inc.", "Realtek" / "Realtek Semiconductor Corp.").
+            let fold = norm_key(&f.name);
+            let vendor_apps = idx
+                .iter()
+                .filter(|e| {
+                    e.norm_publisher
+                        .as_deref()
+                        .map(|p| p.len() >= 4 && (p.starts_with(&fold) || fold.starts_with(p)))
+                        .unwrap_or(false)
+                })
+                .count();
+            f.owner_app = Some(if source == "publisher" && vendor_apps > 1 {
+                // Canonical vendor label from the publisher DB when known.
+                crate::publishers::match_publisher(&f.name, pubs)
+                    .map(|(n, _)| n)
+                    .or_else(|| app.publisher.clone())
+                    .unwrap_or_else(|| app.name.clone())
+            } else {
+                app.name.clone()
+            });
             f.owner_source = Some(source.to_string());
             if f.confidence < conf {
                 f.confidence = conf;

@@ -24,6 +24,19 @@ Management arrives step by step, always behind explicit confirmation.
 - Move folders to another drive with junction, mirrored structure,
   lock test, verification, rollback, moved-items list and *Move back*
 
+## v0.3 — Uninstall, relink, identification (done)
+- Uninstall + leftovers: vendor uninstaller, leftover folders/registry
+  keys with checkboxes, Recycle Bin + .reg backup, keep chosen items in a
+  user-picked folder with an info file (name, version, original paths)
+- Uninstall page: every program/game/portable with install + data size
+- Relink after Windows reinstall (`DataFilesMagic-links.json` manifest)
+- Game vs program detection (launchers, publishers, repacks, engine files)
+- Portable app/game discovery (`X:\Games`, `X:\Portable`, ...)
+- Background online identification (Steam / Wikipedia, names only)
+- "New since last scan" for folders and apps; moved-link badges
+- Scan results as an expandable tree; vendor folders grouped
+- One C:\ scan fills AppData / Documents / Program Files views
+
 ## v0.2+ — Identification (remaining)
 - Better app/game owner matching (offline rules database)
 - Portable apps detection

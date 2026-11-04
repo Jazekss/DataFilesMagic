@@ -342,8 +342,8 @@
   "pubs.hint": "Izdevēju datubāze, ar kuru mapes tiek piesaistītas ražotājam. Noklikšķini uz ieraksta, lai to labotu, + lai pievienotu jaunu.",
   "pubs.saved": "Zaļš = tevis pievienots, oranžs = labots. Izmaiņas strādās nākamajā skenēšanā.",
   "lookup.title": "Tiešsaistes meklēšana",
-  "lookup.enable": "Lejupielādēt kopienas mapju sarakstu",
-  "lookup.privacy": "Ieslēdzot, programma reizi dienā lejupielādē kopienas mapju sarakstu no GitHub, lai atpazītu nezināmas mapes. Nekas netiek nosūtīts - ne mapju nosaukumi, ne ceļi, ne lietotājvārdi.",
+  "lookup.enable": "Atpazīšana internetā",
+  "lookup.privacy": "Reizi dienā lejupielādē kopienas mapju sarakstu no GitHub un nezināmu mapju nosaukumus meklē publiskajā Steam veikala meklēšanā un Wikipedia. Tiek nosūtīts tikai notīrīts mapes nosaukums - nekad ceļš, failu saraksts vai lietotājvārds. Rezultāti tiek saglabāti.",
   "lookup.queue": "Tiešsaistes rinda: {count}",
   "settings.showIcons": "Rādīt programmu ikonas",
   "appdata.title": "AppData",
@@ -596,5 +596,16 @@
   "appdata.delete": "Dzēst (uz Atkritni)",
   "appdata.deleteConfirm": "Pārvietot \"{name}\" ({size}) uz Atkritni?",
   "appdata.deleted": "\"{name}\" pārvietots uz Atkritni.",
-  "appdata.hint": "Aizpildās arī no galvenās skenēšanas. Dzeltenajām rindām nav īpašnieka (iespējami pārpalikumi) - labais klikšķis → Dzēst. Kolonnas var mainīt platumu, pārvietot un paslēpt."
+  "appdata.hint": "Aizpildās arī no galvenās skenēšanas. Dzeltenajām rindām nav īpašnieka (iespējami pārpalikumi) - labais klikšķis → Dzēst. Kolonnas var mainīt platumu, pārvietot un paslēpt.",
+  "largeFiles.ext": "Paplaš.",
+  "largeFiles.minSize": "Min. izmērs",
+  "largeFiles.hint": "Skenēšana savāc visus failus no 50 MB (līdz 2000). Labais klikšķis - atvērt mapi vai kopēt ceļu.",
+  "largeFiles.cat.all": "Visi",
+  "largeFiles.cat.video": "Video",
+  "largeFiles.cat.archive": "Arhīvi",
+  "largeFiles.cat.image": "Diska attēli",
+  "largeFiles.cat.installer": "Instalatori",
+  "largeFiles.cat.game": "Spēļu dati",
+  "largeFiles.cat.vm": "Virtuālie diski",
+  "largeFiles.cat.other": "Citi"
 }

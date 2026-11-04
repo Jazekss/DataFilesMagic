@@ -122,6 +122,24 @@ const GAME_PUBLISHERS: &[&str] = &[
     "big fish games",
     "alawar",
     "wildtangent",
+    // Repack / pre-installed game distributors (Inno setups of games)
+    "dixen18",
+    "selezen",
+    "fitgirl",
+    "dodi",
+    "elamigos",
+    "xatab",
+    "r.g. mechanics",
+    "r.g. catalyst",
+    "decepticon",
+    "chovka",
+    "kaos",
+    "igruha",
+    "freetp",
+    "steamrip",
+    "empress",
+    "masquerade",
+    "spieler",
 ];
 
 /// Install-path fragments typical for games (lowercase, backslashes).
@@ -159,13 +177,21 @@ pub fn dir_game_score(dir: &Path) -> u8 {
     };
     let mut score: u32 = 0;
     let mut chromium = false;
+    // Archive files (.pak/.vpk/.pck) count once - Chromium apps ship dozens.
+    let mut paks = false;
     let mut subdirs = Vec::new();
     for e in rd.flatten().take(500) {
         let n = e.file_name().to_string_lossy().to_lowercase();
         let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
         // Chromium/Electron/CEF apps ship *.pak + ffmpeg/d3d files that
         // look like game data (Cursor, Opera GX, VS Code, Discord...).
-        chromium |= is_chromium_file(&n);
+        chromium |= is_chromium_file(&n) || (is_dir && is_version_dir(&n));
+        if is_pak(&n) {
+            if paks {
+                continue;
+            }
+            paks = true;
+        }
         score += name_score(&n, is_dir);
         if is_dir && subdirs.len() < 12 {
             subdirs.push(e.path());
@@ -179,6 +205,12 @@ pub fn dir_game_score(dir: &Path) -> u8 {
                     let n = e.file_name().to_string_lossy().to_lowercase();
                     let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
                     chromium |= is_chromium_file(&n);
+                    if is_pak(&n) {
+                        if paks {
+                            continue;
+                        }
+                        paks = true;
+                    }
                     score += name_score(&n, is_dir) / 2;
                 }
             }
@@ -192,6 +224,16 @@ pub fn dir_game_score(dir: &Path) -> u8 {
         score = score.saturating_sub(80);
     }
     score.min(100) as u8
+}
+
+fn is_pak(n: &str) -> bool {
+    n.ends_with(".pak") || n.ends_with(".vpk") || n.ends_with(".pck")
+}
+
+/// "138.0.6044.65" - Chromium-style per-version install folder.
+fn is_version_dir(n: &str) -> bool {
+    let parts: Vec<&str> = n.split('.').collect();
+    parts.len() >= 3 && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// Chromium/Electron/CEF runtime files (browsers, VS Code-likes, Discord).
@@ -239,7 +281,18 @@ fn name_score(n: &str, is_dir: bool) -> u32 {
 /// Path-only part of the game decision (no disk access).
 pub fn path_looks_gameish(path: &str) -> bool {
     let l = format!("{}\\", path.to_lowercase().replace('/', "\\").trim_end_matches('\\'));
-    GAME_PATH_HINTS.iter().any(|h| l.contains(h))
+    if GAME_PATH_HINTS.iter().any(|h| l.contains(h)) {
+        return true;
+    }
+    // Any folder segment like "SM-GAMES", "MyGames", "Games2" (but not
+    // the profile's "Saved Games" or the launcher's own folders).
+    l.split('\\').any(|seg| {
+        seg.contains("games")
+            && seg != "saved games"
+            && seg != "my games"
+            && seg != "epic games"
+            && seg != "xboxgames"
+    }) && !l.contains("\\epic games\\launcher")
 }
 
 /// Is this installed app a game? Reads a few directory entries of the
@@ -315,6 +368,8 @@ mod tests {
     fn publisher_and_path_make_games() {
         assert!(is_game(&app("The Witcher 3", Some("GOG.com"), None)));
         assert!(is_game(&app("Foo", None, Some(r"D:\Games\Foo"))));
+        assert!(is_game(&app("DREADMOOR", None, Some(r"X:\SM-GAMES\DREADMOOR"))));
+        assert!(is_game(&app("Horizon Zero Dawn", Some("dixen18"), None)));
         assert!(!is_game(&app("7-Zip", Some("Igor Pavlov"), Some(r"C:\Program Files\7-Zip"))));
     }
 
@@ -324,6 +379,18 @@ mod tests {
         for f in ["resources.pak", "chrome_100_percent.pak", "icudtl.dat", "ffmpeg.dll"] {
             std::fs::write(d.path().join(f), b"x").unwrap();
         }
+        assert!(dir_game_score(d.path()) < 50);
+    }
+
+    #[test]
+    fn chromium_version_dirs_are_not_games() {
+        let d = tempfile::tempdir().unwrap();
+        let v = d.path().join("120.0.5543.160");
+        std::fs::create_dir_all(&v).unwrap();
+        for i in 0..10 {
+            std::fs::write(v.join(format!("{}.pak", i)), b"x").unwrap();
+        }
+        std::fs::write(d.path().join("opera.exe"), b"x").unwrap();
         assert!(dir_game_score(d.path()) < 50);
     }
 

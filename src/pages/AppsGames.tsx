@@ -571,7 +571,7 @@ export function AppsGames() {
     {
       id: "installed",
       label: t("apps.installed"),
-      count: (apps ?? []).filter((x) => !x.is_game).length,
+      count: (apps ?? []).filter((x) => !(x.is_game && x.install_location)).length,
     },
     { id: "windows", label: t("apps.store"), count: storeApps?.length ?? 0 },
     { id: "games", label: t("apps.games"), count: gameRows.length },
@@ -611,7 +611,7 @@ export function AppsGames() {
 
   const newApps = (apps ?? []).filter((x) => x.is_new).length;
   const summary = (newApps > 0 ? t("apps.newCount", { n: newApps }) + " · " : "") + t("apps.summary", {
-    installed: (apps ?? []).filter((x) => !x.is_game).length,
+    installed: (apps ?? []).filter((x) => !(x.is_game && x.install_location)).length,
     store: storeApps?.length ?? 0,
     games: gameRows.length,
     portable: portableRows.length + pgameRows.length,
@@ -634,7 +634,7 @@ export function AppsGames() {
           {...shellBase}
           tableId="apps_installed"
           columns={aCols}
-          rows={enrichedApps.filter((x) => !x.is_game)}
+          rows={enrichedApps.filter((x) => !(x.is_game && x.install_location))}
           rowKey={(r) => r.name + (r.registry_key ?? "")}
           rowClassName={(r) =>
             r.is_new

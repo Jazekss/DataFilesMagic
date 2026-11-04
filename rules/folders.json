@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated": "2026-10-27",
+ "updated": "2026-11-04",
  "rules": [
   {
    "folder": "discord",
@@ -1014,6 +1014,143 @@
    "type": "game",
    "parent": "Roaming",
    "publisher": "Microsoft"
+  },
+  {
+   "folder": "Windows Kits",
+   "owner": "Windows SDK",
+   "type": "app",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": "Reference Assemblies",
+   "owner": ".NET Reference Assemblies",
+   "type": "app",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": "Microsoft SDKs",
+   "owner": "Microsoft SDKs",
+   "type": "app",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": "USOShared",
+   "owner": "Windows Update",
+   "type": "app",
+   "parent": "ProgramData",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": "Common Files",
+   "owner": "Shared components (Common Files)",
+   "type": "app"
+  },
+  {
+   "folder": "ms-playwright",
+   "owner": "Playwright browsers",
+   "type": "cache",
+   "parent": "Local",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": "ms-playwright-go",
+   "owner": "Playwright browsers (Go)",
+   "type": "cache",
+   "parent": "Local",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": "node-gyp",
+   "owner": "node-gyp (Node.js build cache)",
+   "type": "cache",
+   "parent": "Local"
+  },
+  {
+   "folder": "electron",
+   "owner": "Electron download cache",
+   "type": "cache",
+   "parent": "Local"
+  },
+  {
+   "folder": "electron-builder",
+   "owner": "Electron builder cache",
+   "type": "cache",
+   "parent": "Local"
+  },
+  {
+   "folder": "SquirrelTemp",
+   "owner": "Squirrel installer temp",
+   "type": "cache",
+   "parent": "Local"
+  },
+  {
+   "folder": ".dartServer",
+   "owner": "Dart / Flutter analysis server",
+   "type": "cache"
+  },
+  {
+   "folder": "NuGet",
+   "owner": "NuGet (.NET packages)",
+   "type": "cache",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": "Overwolf",
+   "owner": "Overwolf",
+   "type": "app",
+   "publisher": "Overwolf"
+  },
+  {
+   "folder": "Godot",
+   "owner": "Godot Engine",
+   "type": "app",
+   "parent": "Roaming"
+  },
+  {
+   "folder": "OpenAI",
+   "owner": "OpenAI (ChatGPT / Codex)",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "OpenAI"
+  },
+  {
+   "folder": "Comfy Desktop",
+   "owner": "ComfyUI Desktop",
+   "type": "app"
+  },
+  {
+   "folder": "StabilityMatrix",
+   "owner": "Stability Matrix",
+   "type": "app"
+  },
+  {
+   "folder": "iMobie",
+   "owner": "iMobie",
+   "type": "app",
+   "publisher": "iMobie"
+  },
+  {
+   "folder": "iMobieDNA",
+   "owner": "iMobie",
+   "type": "app",
+   "publisher": "iMobie"
+  },
+  {
+   "folder": "com.jazeks.datafilesmagic",
+   "owner": "Data&Files Magic",
+   "type": "app",
+   "publisher": "JKdizains"
+  },
+  {
+   "folder": "Naughty Dog",
+   "owner": "Naughty Dog games (Uncharted / The Last of Us)",
+   "type": "game"
+  },
+  {
+   "folder": "enshrouded",
+   "owner": "Enshrouded",
+   "type": "game",
+   "parent": "Local"
   }
  ]
 }

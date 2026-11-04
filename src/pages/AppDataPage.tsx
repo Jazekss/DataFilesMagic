@@ -142,6 +142,7 @@ export function AppDataPage() {
   // a zone root/container. The backend re-validates every path.
   const deletable = (f: FolderEntry) =>
     !f.is_container &&
+    !f.is_link &&
     f.risk !== "red" &&
     (!f.owner_app || f.risk === "green") &&
     !isStructuralFolder(f.path, report?.targets ?? []);

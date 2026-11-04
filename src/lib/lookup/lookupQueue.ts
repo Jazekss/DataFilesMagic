@@ -19,10 +19,10 @@ export function lookupQueueSize(): number {
   return queue.length;
 }
 
-/** Setting: online lookup is OFF by default (opt-in). */
+/** Setting: online lookup is ON unless the user turned it off. */
 export async function onlineLookupEnabled(): Promise<boolean> {
   const v = await getSetting("onlineLookup");
-  return v === "1" || v === "true";
+  return !(v === "0" || v === "false");
 }
 
 async function cachedHit(query: LookupQuery): Promise<LookupResult | null> {

@@ -342,8 +342,8 @@
   "pubs.hint": "Publisher database used to attribute folders to their vendor. Click an entry to edit it, + to add a new one.",
   "pubs.saved": "Green = added by you, orange = edited. Changes apply to the next scan.",
   "lookup.title": "Online lookup",
-  "lookup.enable": "Download community folder list",
-  "lookup.privacy": "When enabled, the app downloads the community folder list from GitHub once a day to recognise unknown folders. Nothing is sent - no folder names, paths or usernames.",
+  "lookup.enable": "Online identification",
+  "lookup.privacy": "Downloads the community folder list from GitHub once a day and looks up unknown folder names on the public Steam store search and Wikipedia. Only a cleaned folder name is sent - never a path, file list or user name. Results are cached.",
   "lookup.queue": "Online lookup queue: {count}",
   "settings.showIcons": "Show app icons",
   "appdata.title": "AppData",
@@ -596,5 +596,16 @@
   "appdata.delete": "Delete (to Recycle Bin)",
   "appdata.deleteConfirm": "Move \"{name}\" ({size}) to the Recycle Bin?",
   "appdata.deleted": "\"{name}\" moved to the Recycle Bin.",
-  "appdata.hint": "Filled by the main scan too. Yellow rows have no owner (possible leftovers) - right-click → Delete. Columns can be resized, moved and hidden."
+  "appdata.hint": "Filled by the main scan too. Yellow rows have no owner (possible leftovers) - right-click → Delete. Columns can be resized, moved and hidden.",
+  "largeFiles.ext": "Ext",
+  "largeFiles.minSize": "Min size",
+  "largeFiles.hint": "The scan collects every file of 50 MB or more (up to 2000). Right-click to open its folder or copy the path.",
+  "largeFiles.cat.all": "All",
+  "largeFiles.cat.video": "Video",
+  "largeFiles.cat.archive": "Archives",
+  "largeFiles.cat.image": "Disk images",
+  "largeFiles.cat.installer": "Installers",
+  "largeFiles.cat.game": "Game data",
+  "largeFiles.cat.vm": "Virtual disks",
+  "largeFiles.cat.other": "Other"
 }

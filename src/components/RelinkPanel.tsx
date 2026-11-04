@@ -1,19 +1,17 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { RelinkItem } from "../types";
 import {
   fmtBytes,
-  getSetting,
   isTauri,
   relinkItems,
   scanRelink,
-  setSetting,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 
 /**
  * Settings panel: re-create junctions from `DataFilesMagic-links.json`
- * after a clean Windows install, plus the online-identification toggle.
+ * after a clean Windows install.
  */
 export function RelinkPanel({ onDone }: { onDone?: () => void }) {
   const { t } = useI18n();
@@ -23,11 +21,6 @@ export function RelinkPanel({ onDone }: { onDone?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [replace, setReplace] = useState(false);
   const [msg, setMsg] = useState("");
-  const [online, setOnline] = useState(true);
-
-  useEffect(() => {
-    getSetting("onlineLookup").then((v) => setOnline(v !== "0"));
-  }, []);
 
   const load = async (r?: string) => {
     setErr("");
@@ -121,19 +114,7 @@ export function RelinkPanel({ onDone }: { onDone?: () => void }) {
         )}
         {msg && <div className="small" style={{ whiteSpace: "pre-wrap", marginTop: 6 }}>{msg}</div>}
 
-        <hr style={{ opacity: 0.2, margin: "10px 0" }} />
-        <label className="row" style={{ gap: 6 }}>
-          <input
-            type="checkbox"
-            checked={online}
-            onChange={(e) => {
-              setOnline(e.target.checked);
-              setSetting("onlineLookup", e.target.checked ? "1" : "0");
-            }}
-          />
-          <span>{t("settings.onlineLookup")}</span>
-        </label>
-        <p className="muted small">{t("settings.onlineLookupHint")}</p>
+
       </div>
     </div>
   );

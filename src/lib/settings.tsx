@@ -31,7 +31,9 @@ export const DEFAULT_SETTINGS: Settings = {
   tooltips: true,
   compact: true,
   useMockData: false,
-  onlineLookup: false,
+  // On by default: unknown folders are identified automatically (only
+  // cleaned folder names are sent - see SAFETY_RULES.md).
+  onlineLookup: true,
   showIcons: false,
 };
 

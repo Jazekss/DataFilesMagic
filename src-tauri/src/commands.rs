@@ -1490,7 +1490,7 @@ pub async fn online_identify(
     state: State<'_, AppState>,
     names: Vec<String>,
 ) -> Result<Vec<crate::discover::OnlineHit>, String> {
-    if state.db.get_setting("onlineLookup").as_deref() == Some("0") {
+    if matches!(state.db.get_setting("onlineLookup").as_deref(), Some("0") | Some("false")) {
         return Ok(Vec::new());
     }
     let db = state.db.clone();

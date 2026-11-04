@@ -433,7 +433,9 @@ pub fn apply(
 ) -> CleanupReport {
     let mut rep = CleanupReport::default();
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
-    let app_file = safe_file_name(&app.name);
+    // Folder/file names use the version-less product name; the full name
+    // and version are written into the info file.
+    let app_file = safe_file_name(&base_name(&app.name));
 
     // ---- keep first (so nothing chosen for keeping is lost) ----
     if !keep.is_empty() {
@@ -467,7 +469,18 @@ pub fn apply(
                         }
                         // A DFM junction: move the real data, then drop the link.
                         let real = k.link_target.as_deref().map(PathBuf::from).unwrap_or(src.clone());
-                        let target = unique(dest.join(safe_file_name(last_seg(&k.path))));
+                        // "Roaming - Foo", "Saved Games - Foo": origin stays visible
+                        // and same-named folders from different zones never clash.
+                        let parent = Path::new(&k.path)
+                            .parent()
+                            .map(|p| last_seg(&p.to_string_lossy()).to_string())
+                            .unwrap_or_default();
+                        let label = if parent.is_empty() {
+                            last_seg(&k.path).to_string()
+                        } else {
+                            format!("{} - {}", parent, last_seg(&k.path))
+                        };
+                        let target = unique(dest.join(safe_file_name(&label)));
                         match move_dir(&real, &target) {
                             Ok(()) => {
                                 if k.is_link {
@@ -650,7 +663,7 @@ mod tests {
         let rep = apply(&app, &[], &[l], Some(&keep_root), &tmp.path().join("bk"));
         assert!(rep.errors.is_empty(), "{:?}", rep.errors);
         let dest = keep_root.join("Cool_ Game");
-        assert!(dest.join("SaveData").join("slot1.sav").exists());
+        assert!(dest.join("b - SaveData").join("slot1.sav").exists());
         let info = std::fs::read_to_string(dest.join("Cool_ Game - info.txt")).unwrap();
         assert!(info.contains("1.2.3"));
         assert!(!src.exists());

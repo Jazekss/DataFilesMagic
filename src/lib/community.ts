@@ -20,7 +20,7 @@ export async function syncCommunityRules(force = false): Promise<number | null> 
   if (!isTauri) return null;
   if (!force) {
     const on = await getSetting("onlineLookup");
-    if (!(on === "1" || on === "true")) return null;
+    if (on === "0" || on === "false") return null;
     const info = await communityRulesInfo();
     const now = Math.floor(Date.now() / 1000);
     if (info && info.downloaded_at && now - info.downloaded_at < DAY) return null;
