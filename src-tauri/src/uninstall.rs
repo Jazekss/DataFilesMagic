@@ -1,0 +1,658 @@
+//! After-uninstall cleanup: find what the vendor uninstaller left behind
+//! (folders + registry keys) and remove it safely, optionally keeping
+//! chosen items (e.g. game saves) in a user-picked folder with an info
+//! file describing where they came from.
+//!
+//! Safety:
+//! - every path is re-validated here (never trust the UI list);
+//! - RED/protected locations, zone roots and generic shared folders
+//!   (`Microsoft`, `Google`, `Temp`, ...) are refused;
+//! - folders go to the Recycle Bin, not permanent delete;
+//! - registry keys are exported to a `.reg` backup before deletion and
+//!   only `HKCU|HKLM\SOFTWARE\<Vendor>[\...]` / `...\Uninstall\<id>`
+//!   keys are accepted.
+
+use crate::types::InstalledApp;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Leftover {
+    pub path: String,
+    /// "folder" | "registry"
+    pub kind: String,
+    /// install | appdata | programdata | documents | savedgames | registry | uninstall_entry
+    pub zone: String,
+    pub source: String,
+    pub size_bytes: u64,
+    pub file_count: u64,
+    /// Name matches the app strongly -> pre-checked in the dialog.
+    pub strong: bool,
+    /// Looks like saves / user documents (worth keeping).
+    pub saves: bool,
+    pub is_link: bool,
+    pub link_target: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct CleanupReport {
+    pub deleted: Vec<String>,
+    pub kept: Vec<String>,
+    pub keep_folder: Option<String>,
+    pub reg_backup: Option<String>,
+    pub errors: Vec<String>,
+}
+
+/// Folder/key names that are shared by many programs - never removed as
+/// a "leftover" even when a weak name match points at them.
+const GENERIC: &[&str] = &[
+    "microsoft", "windows", "google", "apple", "intel", "amd", "nvidia",
+    "nvidiacorporation", "packages", "temp", "tmp", "programs", "cache",
+    "caches", "common", "commonfiles", "shared", "data", "local", "roaming",
+    "locallow", "mozilla", "crashdumps", "d3dscache", "connecteddevicesplatform",
+    "publishers", "classes", "policies", "wow6432node", "clients", "software",
+    "mygames", "savedgames", "documents", "downloads", "desktop", "appdata",
+    "programdata", "users", "public", "default", "steam", "valve", "epicgames",
+    "gog", "goggalaxy", "ubisoft", "electronicarts", "ea", "origin",
+    "unity", "unitytechnologies", "unrealengine", "epic", "java", "oracle",
+    "adobe", "python", "node", "npm", "microsoftcorporation", "regedit",
+    "registeredapplications", "applications", "systemcertificates", "vendor",
+];
+
+/// "7-Zip 26.03 (x64)" -> "7-Zip"; "Mindustry v145.1" -> "Mindustry";
+/// "Foo, версия 1.0" -> "Foo". Version/arch noise breaks name matching.
+pub fn base_name(name: &str) -> String {
+    let cut = name
+        .split(|c| c == '(' || c == ',' || c == '[')
+        .next()
+        .unwrap_or(name);
+    let words: Vec<&str> = cut
+        .split_whitespace()
+        .filter(|w| {
+            let l = w.to_lowercase();
+            let digit_start = l.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false);
+            let v_ver = l.starts_with('v')
+                && l[1..].chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false);
+            let has_dot_digit = digit_start && l.contains('.');
+            !(v_ver
+                || has_dot_digit
+                || matches!(l.as_str(), "x64" | "x86" | "64-bit" | "32-bit" | "(x64)" | "(x86)" | "-" | "version"))
+        })
+        .collect();
+    let s = words.join(" ");
+    if s.trim().is_empty() {
+        name.to_string()
+    } else {
+        s.trim().to_string()
+    }
+}
+
+pub(crate) fn norm(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn last_seg(p: &str) -> &str {
+    p.trim_end_matches(['\\', '/'])
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+}
+
+fn is_generic(seg: &str) -> bool {
+    let n = norm(seg);
+    n.len() < 3 || GENERIC.contains(&n.as_str())
+}
+
+/// Zone roots: the profile itself, AppData\*, Documents, ProgramData...
+fn is_zone_root(p: &Path) -> bool {
+    let l = p
+        .to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .to_lowercase()
+        .replace('/', "\\");
+    let segs: Vec<&str> = l.split('\\').filter(|s| !s.is_empty()).collect();
+    // Drive root, or "C:\X" (Program Files, ProgramData, Users, Games...)
+    if segs.len() <= 2 {
+        return true;
+    }
+    // C:\Users\<name>[\AppData[\Local|Roaming|LocalLow]|\Documents|...]
+    if segs.len() >= 2 && segs[1] == "users" {
+        if segs.len() <= 3 {
+            return true;
+        }
+        if segs[3] == "appdata" && segs.len() <= 5 {
+            return true;
+        }
+        if segs.len() == 4 {
+            return true; // Documents, Saved Games, Downloads ...
+        }
+        if segs.len() == 5 && segs[3] == "documents" && segs[4] == "my games" {
+            return true;
+        }
+    }
+    false
+}
+
+/// Can this folder be removed/moved as a leftover? Err = why not.
+pub fn folder_allowed(p: &Path) -> Result<(), String> {
+    if crate::classifier::is_protected_path(p) {
+        return Err(format!("protected location: {}", p.display()));
+    }
+    if is_zone_root(p) {
+        return Err(format!("refused (top-level folder): {}", p.display()));
+    }
+    if is_generic(last_seg(&p.to_string_lossy())) {
+        return Err(format!("refused (shared folder name): {}", p.display()));
+    }
+    Ok(())
+}
+
+/// Accepts `HK..\SOFTWARE\<Vendor>[\..]` (vendor not generic) and the
+/// app's own `...\CurrentVersion\Uninstall\<id>` entry.
+pub fn reg_allowed(key: &str) -> Result<(), String> {
+    let segs: Vec<&str> = key.split('\\').filter(|s| !s.is_empty()).collect();
+    if segs.len() < 3 {
+        return Err(format!("refused registry key: {}", key));
+    }
+    let hive = segs[0].to_uppercase();
+    if hive != "HKCU" && hive != "HKLM" {
+        return Err(format!("refused registry hive: {}", key));
+    }
+    if !segs[1].eq_ignore_ascii_case("software") {
+        return Err(format!("refused registry key: {}", key));
+    }
+    let lower = key.to_lowercase();
+    if let Some(pos) = lower.find("\\currentversion\\uninstall\\") {
+        let rest = &lower[pos + "\\currentversion\\uninstall\\".len()..];
+        if !rest.is_empty() && !rest.contains('\\') {
+            return Ok(());
+        }
+        return Err(format!("refused registry key: {}", key));
+    }
+    let mut i = 2;
+    if segs[i].eq_ignore_ascii_case("wow6432node") {
+        i += 1;
+    }
+    if segs.len() <= i || is_generic(segs[i]) && segs.len() == i + 1 {
+        return Err(format!("refused (shared registry key): {}", key));
+    }
+    if segs[i].eq_ignore_ascii_case("microsoft") || segs[i].eq_ignore_ascii_case("classes")
+        || segs[i].eq_ignore_ascii_case("policies")
+    {
+        return Err(format!("refused (system registry key): {}", key));
+    }
+    Ok(())
+}
+
+fn strong_match(seg: &str, name_n: &str) -> bool {
+    let s = norm(seg);
+    if is_generic(seg) {
+        return false;
+    }
+    name_n.len() >= 3 && (s == name_n || (s.len() >= 4 && s.contains(name_n)))
+        // "Kena" for "Kena: Bridge of Spirits" (Unreal project names)
+        || (s.len() >= 4 && name_n.starts_with(&s))
+}
+
+fn looks_like_saves(path: &str, zone: &str) -> bool {
+    let l = path.to_lowercase();
+    zone == "savedgames"
+        || zone == "documents"
+        || l.contains("\\locallow\\")
+        || l.contains("save")
+        || l.contains("\\my games\\")
+        || l.contains("profiles")
+}
+
+fn reg_key_exists(key: &str) -> bool {
+    hidden(Command::new("reg").args(["query", key]))
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// What is left of `app` right now. Call after the vendor uninstaller
+/// finished (the app record is the one captured *before* uninstall).
+pub fn leftovers(app: &InstalledApp) -> Vec<Leftover> {
+    let name_n = norm(&base_name(&app.name));
+    let mut out = Vec::new();
+    for r in crate::related::app_relations(app) {
+        if r.kind == "registry" {
+            if reg_allowed(&r.path).is_err() || !reg_key_exists(&r.path) {
+                continue;
+            }
+            out.push(Leftover {
+                strong: strong_match(last_seg(&r.path), &name_n),
+                saves: false,
+                path: r.path,
+                kind: "registry".into(),
+                zone: "registry".into(),
+                source: r.source,
+                size_bytes: 0,
+                file_count: 0,
+                is_link: false,
+                link_target: None,
+            });
+            continue;
+        }
+        let p = PathBuf::from(&r.path);
+        if !p.exists() || folder_allowed(&p).is_err() {
+            continue;
+        }
+        let is_link = crate::mover::is_link(&p);
+        let link_target = if is_link {
+            std::fs::read_link(&p)
+                .ok()
+                .map(|t| t.to_string_lossy().trim_start_matches(r"\\?\").to_string())
+        } else {
+            None
+        };
+        let measure = link_target.as_deref().map(PathBuf::from).unwrap_or(p.clone());
+        let (files, bytes, _) = crate::mover::tree_stats(&measure);
+        let strong = r.source == "install_location"
+            || r.source == "inno_log"
+            || strong_match(last_seg(&r.path), &name_n);
+        out.push(Leftover {
+            // A game's own folder in AppData/Documents is saves/config.
+            saves: looks_like_saves(&r.path, &r.kind)
+                || (app.is_game && r.kind != "install" && r.kind != "programdata"),
+            path: r.path,
+            kind: "folder".into(),
+            zone: r.kind,
+            source: r.source,
+            size_bytes: bytes,
+            file_count: files,
+            strong,
+            is_link,
+            link_target,
+        });
+    }
+    // The uninstall entry itself, when the uninstaller left it behind.
+    if let Some(k) = app.registry_key.as_deref() {
+        if reg_allowed(k).is_ok() && reg_key_exists(k) && !out.iter().any(|l| l.path == k) {
+            out.push(Leftover {
+                path: k.to_string(),
+                kind: "registry".into(),
+                zone: "uninstall_entry".into(),
+                source: "registry_key".into(),
+                size_bytes: 0,
+                file_count: 0,
+                strong: true,
+                saves: false,
+                is_link: false,
+                link_target: None,
+            });
+        }
+    }
+    out
+}
+
+fn hidden(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd
+}
+
+/// Sends folders to the Recycle Bin (one PowerShell process for all).
+fn recycle(paths: &[PathBuf]) -> Vec<(PathBuf, Result<(), String>)> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let list = std::env::temp_dir().join(format!("dfm-recycle-{}.txt", std::process::id()));
+    let body: String = paths
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if let Err(e) = std::fs::write(&list, body.as_bytes()) {
+        return paths.iter().map(|p| (p.clone(), Err(e.to_string()))).collect();
+    }
+    let script = format!(
+        "$ErrorActionPreference='Continue'; Add-Type -AssemblyName Microsoft.VisualBasic; \
+         Get-Content -LiteralPath '{}' -Encoding UTF8 | ForEach-Object {{ \
+           if (Test-Path -LiteralPath $_) {{ try {{ \
+             [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($_, 'OnlyErrorDialogs', 'SendToRecycleBin') \
+           }} catch {{ Write-Output (\"ERR`t\" + $_.Exception.Message) }} }} }}",
+        list.to_string_lossy().replace('\'', "''")
+    );
+    let _ = hidden(Command::new("powershell").args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        &script,
+    ]))
+    .output();
+    let _ = std::fs::remove_file(&list);
+    paths
+        .iter()
+        .map(|p| {
+            let r = if p.exists() {
+                Err(format!("could not delete: {}", p.display()))
+            } else {
+                Ok(())
+            };
+            (p.clone(), r)
+        })
+        .collect()
+}
+
+fn reg_export(key: &str, file: &Path) -> Result<(), String> {
+    let out = hidden(Command::new("reg").args([
+        "export",
+        key,
+        &file.to_string_lossy(),
+        "/y",
+    ]))
+    .output()
+    .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!("reg export {}: {}", key, String::from_utf8_lossy(&out.stderr).trim()))
+    }
+}
+
+fn reg_delete(key: &str) -> Result<(), String> {
+    let out = hidden(Command::new("reg").args(["delete", key, "/f"]))
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "reg delete {}: {}",
+            key,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
+pub fn safe_file_name(s: &str) -> String {
+    let cleaned: String = s
+        .chars()
+        .map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c })
+        .collect();
+    let t = cleaned.trim().trim_end_matches('.').to_string();
+    if t.is_empty() { "app".to_string() } else { t.chars().take(80).collect() }
+}
+
+fn unique(p: PathBuf) -> PathBuf {
+    if !p.exists() {
+        return p;
+    }
+    for i in 2..1000 {
+        let c = PathBuf::from(format!("{} ({})", p.to_string_lossy(), i));
+        if !c.exists() {
+            return c;
+        }
+    }
+    p
+}
+
+/// Moves a directory (rename on the same volume, verified copy otherwise).
+pub fn move_dir(src: &Path, dest: &Path) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    if std::fs::rename(src, dest).is_ok() {
+        return Ok(());
+    }
+    crate::mover::robocopy_pub(src, dest)?;
+    let (f1, b1, _) = crate::mover::tree_stats(src);
+    let (f2, b2, _) = crate::mover::tree_stats(dest);
+    if f1 != f2 || b1 != b2 {
+        let _ = std::fs::remove_dir_all(dest);
+        return Err(format!("copy verification failed for {}", src.display()));
+    }
+    std::fs::remove_dir_all(src).map_err(|e| {
+        format!("copied, but could not remove original {}: {}", src.display(), e)
+    })
+}
+
+fn now_str() -> String {
+    chrono::Local::now().format("%Y-%m-%d %H:%M").to_string()
+}
+
+/// Removes `delete` items and moves `keep` items to
+/// `<keep_root>\<App name>\...` with an `info.txt` describing them.
+pub fn apply(
+    app: &InstalledApp,
+    delete: &[Leftover],
+    keep: &[Leftover],
+    keep_root: Option<&Path>,
+    backup_dir: &Path,
+) -> CleanupReport {
+    let mut rep = CleanupReport::default();
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let app_file = safe_file_name(&app.name);
+
+    // ---- keep first (so nothing chosen for keeping is lost) ----
+    if !keep.is_empty() {
+        match keep_root {
+            None => rep.errors.push("no folder chosen for kept items".into()),
+            Some(root) => {
+                let dest = unique(root.join(&app_file));
+                if let Err(e) = std::fs::create_dir_all(&dest) {
+                    rep.errors.push(format!("cannot create {}: {}", dest.display(), e));
+                } else {
+                    let mut lines: Vec<String> = Vec::new();
+                    for k in keep {
+                        if k.kind == "registry" {
+                            if reg_allowed(&k.path).is_err() {
+                                continue;
+                            }
+                            let f = unique(dest.join(format!("{}.reg", safe_file_name(last_seg(&k.path)))));
+                            match reg_export(&k.path, &f) {
+                                Ok(()) => {
+                                    lines.push(format!("{}\r\n    -> {}", k.path, f.display()));
+                                    rep.kept.push(k.path.clone());
+                                }
+                                Err(e) => rep.errors.push(e),
+                            }
+                            continue;
+                        }
+                        let src = PathBuf::from(&k.path);
+                        if let Err(e) = folder_allowed(&src) {
+                            rep.errors.push(e);
+                            continue;
+                        }
+                        // A DFM junction: move the real data, then drop the link.
+                        let real = k.link_target.as_deref().map(PathBuf::from).unwrap_or(src.clone());
+                        let target = unique(dest.join(safe_file_name(last_seg(&k.path))));
+                        match move_dir(&real, &target) {
+                            Ok(()) => {
+                                if k.is_link {
+                                    let _ = std::fs::remove_dir(&src);
+                                }
+                                lines.push(format!("{}\r\n    -> {}", k.path, target.display()));
+                                rep.kept.push(k.path.clone());
+                            }
+                            Err(e) => rep.errors.push(e),
+                        }
+                    }
+                    let info = format!(
+                        "Data&Files Magic - kept data\r\n\
+                         ==============================\r\n\
+                         Name:      {}\r\n\
+                         Version:   {}\r\n\
+                         Publisher: {}\r\n\
+                         Installed: {}\r\n\
+                         Kept on:   {}\r\n\
+                         \r\n\
+                         Original locations -> saved as:\r\n{}\r\n\
+                         \r\n\
+                         To restore: copy each folder back to its original location\r\n\
+                         (create missing parent folders), or double-click a .reg file.\r\n",
+                        app.name,
+                        app.version.as_deref().unwrap_or("unknown"),
+                        app.publisher.as_deref().unwrap_or("-"),
+                        app.install_location.as_deref().unwrap_or("-"),
+                        now_str(),
+                        lines.iter().map(|l| format!("  {}", l)).collect::<Vec<_>>().join("\r\n"),
+                    );
+                    let _ = std::fs::write(dest.join(format!("{} - info.txt", app_file)), info);
+                    rep.keep_folder = Some(dest.to_string_lossy().to_string());
+                }
+            }
+        }
+    }
+
+    // ---- registry: backup everything that will be deleted ----
+    let regs: Vec<&Leftover> = delete
+        .iter()
+        .filter(|l| l.kind == "registry" && reg_allowed(&l.path).is_ok())
+        .collect();
+    if !regs.is_empty() {
+        let _ = std::fs::create_dir_all(backup_dir);
+        let mut combined = String::new();
+        let mut ok_keys = Vec::new();
+        for (i, l) in regs.iter().enumerate() {
+            let f = backup_dir.join(format!("{}-{}-{}.reg", app_file, stamp, i));
+            match reg_export(&l.path, &f) {
+                Ok(()) => {
+                    // reg export writes UTF-16; keep individual files.
+                    combined.push_str(&format!("{}\r\n", f.display()));
+                    ok_keys.push(*l);
+                }
+                Err(e) => rep.errors.push(format!("{} (not deleted - backup failed)", e)),
+            }
+        }
+        for l in ok_keys {
+            match reg_delete(&l.path) {
+                Ok(()) => rep.deleted.push(l.path.clone()),
+                Err(e) => rep.errors.push(e),
+            }
+        }
+        rep.reg_backup = Some(backup_dir.to_string_lossy().to_string());
+    }
+
+    // ---- folders: Recycle Bin ----
+    let mut to_recycle = Vec::new();
+    for l in delete.iter().filter(|l| l.kind == "folder") {
+        let p = PathBuf::from(&l.path);
+        if let Err(e) = folder_allowed(&p) {
+            rep.errors.push(e);
+            continue;
+        }
+        if l.is_link {
+            // Remove the junction itself (only the link), then the data.
+            if let Some(t) = &l.link_target {
+                let tp = PathBuf::from(t);
+                if folder_allowed(&tp).is_ok() {
+                    to_recycle.push(tp);
+                }
+            }
+            if let Err(e) = std::fs::remove_dir(&p) {
+                rep.errors.push(format!("could not remove link {}: {}", p.display(), e));
+                continue;
+            }
+            rep.deleted.push(l.path.clone());
+            continue;
+        }
+        to_recycle.push(p);
+    }
+    for (p, r) in recycle(&to_recycle) {
+        match r {
+            Ok(()) => {
+                let s = p.to_string_lossy().to_string();
+                if !rep.deleted.contains(&s) {
+                    rep.deleted.push(s);
+                }
+            }
+            Err(e) => rep.errors.push(e),
+        }
+    }
+    rep
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_roots_and_shared() {
+        assert!(folder_allowed(Path::new(r"C:\Users\Jan\AppData\Roaming")).is_err());
+        assert!(folder_allowed(Path::new(r"C:\Users\Jan\Documents")).is_err());
+        assert!(folder_allowed(Path::new(r"C:\Users\Jan\AppData\Local\Microsoft")).is_err());
+        assert!(folder_allowed(Path::new(r"C:\Users\Jan\Documents\My Games")).is_err());
+        assert!(folder_allowed(Path::new(r"C:\Program Files")).is_err());
+        assert!(folder_allowed(Path::new(r"C:\Windows\System32\foo")).is_err());
+        assert!(folder_allowed(Path::new(r"C:\Users\Jan\AppData\Roaming\Hollow Knight")).is_ok());
+        assert!(folder_allowed(Path::new(r"C:\Users\Jan\Documents\My Games\Skyrim")).is_ok());
+    }
+
+    #[test]
+    fn base_names() {
+        assert_eq!(base_name("7-Zip 26.03 (x64)"), "7-Zip");
+        assert_eq!(base_name("Mindustry v145.1"), "Mindustry");
+        assert_eq!(base_name("Uncharted Legacy of Thieves Collection, версия 1.0"), "Uncharted Legacy of Thieves Collection");
+        assert_eq!(base_name("Bionic 1.1.1+5"), "Bionic");
+        assert_eq!(base_name("Fallout 4"), "Fallout 4");
+    }
+
+    #[test]
+    fn registry_rules() {
+        assert!(reg_allowed(r"HKCU\SOFTWARE\Team Cherry\Hollow Knight").is_ok());
+        assert!(reg_allowed(r"HKCU\SOFTWARE\Microsoft").is_err());
+        assert!(reg_allowed(r"HKCU\SOFTWARE\Microsoft\Office").is_err());
+        assert!(reg_allowed(r"HKLM\SYSTEM\CurrentControlSet").is_err());
+        assert!(reg_allowed(
+            r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Foo_is1"
+        )
+        .is_ok());
+        assert!(reg_allowed(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall").is_err());
+        assert!(reg_allowed(r"HKCU\SOFTWARE\Valve").is_err());
+    }
+
+    #[test]
+    fn keep_moves_with_info() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src").join("a").join("b").join("SaveData");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("slot1.sav"), b"hello").unwrap();
+        let app = InstalledApp {
+            name: "Cool: Game".into(),
+            publisher: Some("Pub".into()),
+            version: Some("1.2.3".into()),
+            install_location: None,
+            uninstall_command: None,
+            estimated_size_bytes: None,
+            registry_key: None,
+            install_date: None,
+            kind: "desktop".into(),
+            note: None,
+            is_game: true,
+            is_new: false,
+            first_seen_at: None,
+        };
+        let l = Leftover {
+            path: src.to_string_lossy().to_string(),
+            kind: "folder".into(),
+            zone: "appdata".into(),
+            source: "name_match".into(),
+            size_bytes: 5,
+            file_count: 1,
+            strong: true,
+            saves: true,
+            is_link: false,
+            link_target: None,
+        };
+        let keep_root = tmp.path().join("keep");
+        let rep = apply(&app, &[], &[l], Some(&keep_root), &tmp.path().join("bk"));
+        assert!(rep.errors.is_empty(), "{:?}", rep.errors);
+        let dest = keep_root.join("Cool_ Game");
+        assert!(dest.join("SaveData").join("slot1.sav").exists());
+        let info = std::fs::read_to_string(dest.join("Cool_ Game - info.txt")).unwrap();
+        assert!(info.contains("1.2.3"));
+        assert!(!src.exists());
+    }
+}

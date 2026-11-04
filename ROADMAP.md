@@ -4,7 +4,7 @@ Data&Files Magic is a safe Windows system, application and game-data
 manager. v0.1 is analysis-only — nothing is deleted, moved or changed.
 Management arrives step by step, always behind explicit confirmation.
 
-## v0.1 — Analysis only (current)
+## v0.1 — Analysis only (done)
 - Async folder scanning with cancel + progress
 - GREEN / YELLOW / RED classification
 - Dashboard: drives, largest folders/files, protected areas
@@ -17,7 +17,14 @@ Management arrives step by step, always behind explicit confirmation.
 - Export TXT / JSON
 - en / lv / ru localization, dark/light themes, accent colors
 
-## v0.2 — Identification
+## v0.2 — Identification + move (current)
+- Manual owner assignment (installed apps list or .exe picker)
+- Community folder list (`rules/folders.json`), daily download, opt-in
+- "Suggest to community" (pre-filled GitHub issue)
+- Move folders to another drive with junction, mirrored structure,
+  lock test, verification, rollback, moved-items list and *Move back*
+
+## v0.2+ — Identification (remaining)
 - Better app/game owner matching (offline rules database)
 - Portable apps detection
 - Steam / Epic / GOG / Vortex detection
@@ -67,7 +74,5 @@ Management arrives step by step, always behind explicit confirmation.
 - Full restore plan required before any expert action
 
 ## Long-term
-- Optional online folder-identity lookup (privacy-first, opt-in;
-  never sends full paths, usernames, or file lists)
 - Community language packs
 - Community cleanup/risk rules

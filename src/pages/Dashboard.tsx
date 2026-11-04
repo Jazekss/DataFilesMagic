@@ -14,6 +14,7 @@ import {
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
+
 import { TableShell } from "../components/TableShell";
 import {
   fileColumns,
@@ -24,7 +25,10 @@ import {
 
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
-const SIZE_OPTIONS = [300, 500, 800].map((n) => n * MB).concat(
+// 0 = "All" - the default, so a scan never looks empty just because
+// folders are below a size threshold.
+const SIZE_OPTIONS = [0].concat(
+  [300, 500, 800].map((n) => n * MB),
   [1, 2, 3, 5].map((n) => n * GB),
 );
 
@@ -66,11 +70,11 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
   const [report, setReport] = useState<ScanReport | null>(null);
   const [exportMsg, setExportMsg] = useState("");
   const [tab, setTab] = useState<"folders" | "files" | "protected">("folders");
-  const [minSize, setMinSize] = useState(800 * MB);
+  const [minSize, setMinSize] = useState(0);
   const [scope, setScopeState] = useState("all");
   const [showStructural, setShowStructural] = useState(false);
 
-  const setScope = (v: string) => {
+  const setLocalScope = (v: string) => {
     setScopeState(v);
     // Keep the drive-strip highlight in sync.
     window.dispatchEvent(new CustomEvent("dfm:scope", { detail: v }));
@@ -91,8 +95,10 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
       if (!live || !v) return;
       try {
         const f = JSON.parse(v);
-        if (f.ms) setMinSize(f.ms);
-        if (f.sc) setScopeState(f.sc);
+        // The old default was 800 MB; treat it as "not a user choice" and
+        // reset to 0 ("All") so existing installs stop looking empty.
+        if (typeof f.ms === "number") setMinSize(f.ms === 800 * MB ? 0 : f.ms);
+        if (f.sc) setLocalScope(f.sc);
         if (f.tb) setTab(f.tb);
         if (typeof f.st === "boolean") setShowStructural(f.st);
       } catch { /* ignore */ }
@@ -100,7 +106,7 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
     // A drive click in the top strip stores the scope here.
     getSetting("dashScope").then((v) => {
       if (v) {
-        setScope(v);
+        setLocalScope(v);
         saveFilters({ sc: v });
         setSetting("dashScope", "");
       }
@@ -114,6 +120,8 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
   useEffect(() => {
     const h = (e: Event) => {
       const v = (e as CustomEvent<string>).detail || "all";
+      // Only update local state here - re-dispatching "dfm:scope" from
+      // inside its own listener recursed until the stack overflowed.
       setScopeState(v);
       saveFilters({ sc: v });
     };
@@ -195,6 +203,22 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
     id: d.mount,
     label: d.mount,
   }));
+
+  // Per-drive overview: totals computed from the last report so the user
+  // sees the breakdown without switching the top-strip drive.
+  const driveRows = (data?.drives ?? [])
+    .map((d) => {
+      const prefix = d.mount.replace(/[\\/]+$/, "").toLowerCase() + "\\";
+      const rows = (report?.folders ?? []).filter(
+        (f) => f.path.toLowerCase().startsWith(prefix) && !f.is_container,
+      );
+      return {
+        mount: d.mount,
+        bytes: rows.reduce((s, f) => s + f.size_bytes, 0),
+        count: rows.length,
+      };
+    })
+    .filter((r) => r.count > 0);
   const fixedScopes = [
     "appdata",
     "appdata_local",
@@ -207,6 +231,10 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
     "downloads",
     "savedgames",
   ].map((id) => ({ id, label: t(`scope.${id}`) }));
+
+  // The dropdown always lists every scope - picking a drive in the top
+  // strip narrows the data but must not hide the other options.
+  const displayScopes = [...driveScopes, ...fixedScopes];
 
   // Filter row lives inside the compact table header (items + filters +
   // info + expand, one line).
@@ -225,7 +253,7 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
       >
         {SIZE_OPTIONS.map((v) => (
           <option key={v} value={v}>
-            {fmtBytes(v)}
+            {v === 0 ? t("dash.sizeAll") : fmtBytes(v)}
           </option>
         ))}
       </select>
@@ -235,17 +263,12 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
         style={{ width: 150 }}
         value={scope}
         onChange={(e) => {
-          setScope(e.target.value);
+          setLocalScope(e.target.value);
           saveFilters({ sc: e.target.value });
         }}
       >
         <option value="all">{t("scope.all")}</option>
-        {driveScopes.map((s) => (
-          <option key={s.id} value={s.id}>
-            {s.label}
-          </option>
-        ))}
-        {fixedScopes.map((s) => (
+        {displayScopes.map((s) => (
           <option key={s.id} value={s.id}>
             {s.label}
           </option>
@@ -262,19 +285,6 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
         />
         {t("dash.showStructural")}
       </label>
-      <span className="muted">
-        {tab === "files"
-          ? t("dash.showingFiles", {
-              shown: fileRows.length,
-              size: fmtBytes(Math.min(minSize, 100 * MB)),
-              total: (data?.total_files ?? 0).toLocaleString(),
-            })
-          : t("dash.showingFolders", {
-              shown: folderRows.length,
-              size: fmtBytes(minSize),
-              total: (data?.total_folders ?? 0).toLocaleString(),
-            })}
-      </span>
     </span>
   );
 
@@ -340,6 +350,28 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
       </div>
 
       {exportMsg && <div className="banner">{exportMsg}</div>}
+
+      {/* Per-drive breakdown shown only in the "All drives" overview. */}
+      {scope === "all" && driveRows.length > 1 && (
+        <div className="drive-overview">
+          <span className="muted">{t("dash.perDrive")}</span>
+          {driveRows.map((d) => (
+            <button
+              key={d.mount}
+              className={"drive-chip clickable" + (scope === d.mount ? " active" : "")}
+              onClick={() => {
+                setLocalScope(d.mount);
+                saveFilters({ sc: d.mount });
+              }}
+            >
+              <span className="dc-name">{d.mount}</span>
+              <span className="muted mono">
+                {fmtBytes(d.bytes)} · {d.count}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {tab === "files" ? (
         <TableShell

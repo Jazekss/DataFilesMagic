@@ -21,10 +21,14 @@ fn fixture_scan_finds_top_level_entries() {
         return;
     }
     let cancel = AtomicBool::new(false);
+    let pause = AtomicBool::new(false);
     let report = run_scan(
         &[root.to_string_lossy().to_string()],
         &std::collections::HashMap::new(),
+        &std::collections::HashMap::new(),
+        &[],
         &cancel,
+        &pause,
         |_| {},
     );
     assert!(!report.cancelled);
@@ -41,10 +45,14 @@ fn fixture_scan_appdata_local() {
         return;
     }
     let cancel = AtomicBool::new(false);
+    let pause = AtomicBool::new(false);
     let report = run_scan(
         &[root.to_string_lossy().to_string()],
         &std::collections::HashMap::new(),
+        &std::collections::HashMap::new(),
+        &[],
         &cancel,
+        &pause,
         |_| {},
     );
     let discord = report

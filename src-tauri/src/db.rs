@@ -132,6 +132,23 @@ CREATE TABLE IF NOT EXISTS user_overrides (
     created_at INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS moved_items (
+    original TEXT PRIMARY KEY,
+    target TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    file_count INTEGER NOT NULL DEFAULT 0,
+    moved_at INTEGER NOT NULL DEFAULT 0,
+    owner TEXT NOT NULL DEFAULT '',
+    leftover TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS seen_paths (
+    path TEXT PRIMARY KEY,
+    first_seen_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS seen_apps (
+    key TEXT PRIMARY KEY,
+    first_seen_at INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS table_layouts (
     table_id TEXT NOT NULL,
     column_id TEXT NOT NULL,
@@ -162,6 +179,69 @@ impl Db {
         Ok(Self {
             conn: Mutex::new(conn),
         })
+    }
+
+    /// Records a folder moved to another drive (junction left behind).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_moved(
+        &self,
+        original: &str,
+        target: &str,
+        size_bytes: u64,
+        file_count: u64,
+        moved_at: i64,
+        owner: &str,
+        leftover: &str,
+    ) {
+        let conn = self.conn.lock();
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO moved_items
+             (original, target, size_bytes, file_count, moved_at, owner, leftover)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![
+                original,
+                target,
+                size_bytes as i64,
+                file_count as i64,
+                moved_at,
+                owner,
+                leftover
+            ],
+        );
+    }
+
+    pub fn remove_moved(&self, original: &str) {
+        let conn = self.conn.lock();
+        let _ = conn.execute(
+            "DELETE FROM moved_items WHERE lower(original) = lower(?1)",
+            params![original],
+        );
+    }
+
+    /// (original, target, size, files, moved_at, owner, leftover)
+    #[allow(clippy::type_complexity)]
+    pub fn list_moved(&self) -> Vec<(String, String, u64, u64, i64, String, String)> {
+        let conn = self.conn.lock();
+        let mut stmt = match conn.prepare(
+            "SELECT original, target, size_bytes, file_count, moved_at, owner, leftover
+             FROM moved_items ORDER BY moved_at DESC",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)? as u64,
+                r.get::<_, i64>(3)? as u64,
+                r.get::<_, i64>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+            ))
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
     }
 
     pub fn get_setting(&self, key: &str) -> Option<String> {
@@ -440,6 +520,95 @@ impl Db {
         .collect()
     }
 
+    /// Records scanned folder paths and returns `lowercase path ->
+    /// first_seen_at`. Paths under a target that had nothing recorded yet
+    /// form a baseline (first_seen_at = 0, i.e. "not new"), so the very
+    /// first scan of an area never lights everything up as new.
+    pub fn record_seen_paths(
+        &self,
+        targets: &[String],
+        paths: &[String],
+        now: i64,
+    ) -> std::collections::HashMap<String, i64> {
+        let mut conn = self.conn.lock();
+        let mut out = std::collections::HashMap::new();
+        let Ok(tx) = conn.transaction() else {
+            return out;
+        };
+        let norm = |p: &str| p.trim_end_matches(['\\', '/']).to_lowercase();
+        let tnorm: Vec<String> = targets.iter().map(|t| norm(t)).collect();
+        let fresh: Vec<bool> = tnorm
+            .iter()
+            .map(|t| {
+                tx.query_row(
+                    "SELECT 1 FROM seen_paths WHERE path = ?1 OR substr(path, 1, ?2) = ?3 LIMIT 1",
+                    params![t, (t.len() + 1) as i64, format!("{}\\", t)],
+                    |_| Ok(()),
+                )
+                .is_err()
+            })
+            .collect();
+        for p in paths {
+            let k = norm(p);
+            let baseline = tnorm
+                .iter()
+                .zip(&fresh)
+                .filter(|(t, _)| k == **t || k.starts_with(&format!("{}\\", t)))
+                .max_by_key(|(t, _)| t.len())
+                .map(|(_, f)| *f)
+                .unwrap_or(false);
+            let ts = if baseline { 0 } else { now };
+            let _ = tx.execute(
+                "INSERT OR IGNORE INTO seen_paths (path, first_seen_at) VALUES (?1, ?2)",
+                params![k, ts],
+            );
+            let fs: i64 = tx
+                .query_row(
+                    "SELECT first_seen_at FROM seen_paths WHERE path = ?1",
+                    params![k],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            out.insert(k, fs);
+        }
+        let _ = tx.commit();
+        out
+    }
+
+    /// Records installed-app keys (lowercase names). The first call ever
+    /// records a baseline (0); later new keys get `now`.
+    pub fn record_seen_apps(&self, keys: &[String], now: i64) {
+        let mut conn = self.conn.lock();
+        let empty: bool = conn
+            .query_row("SELECT COUNT(*) FROM seen_apps", [], |r| r.get::<_, i64>(0))
+            .map(|n| n == 0)
+            .unwrap_or(true);
+        let ts = if empty { 0 } else { now };
+        if let Ok(tx) = conn.transaction() {
+            for k in keys {
+                let _ = tx.execute(
+                    "INSERT OR IGNORE INTO seen_apps (key, first_seen_at) VALUES (?1, ?2)",
+                    params![k, ts],
+                );
+            }
+            let _ = tx.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('appsSeenAt', ?1)",
+                params![now.to_string()],
+            );
+            let _ = tx.commit();
+        };
+    }
+
+    pub fn seen_apps(&self) -> std::collections::HashMap<String, i64> {
+        let conn = self.conn.lock();
+        let Ok(mut st) = conn.prepare("SELECT key, first_seen_at FROM seen_apps") else {
+            return Default::default();
+        };
+        st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    }
+
     pub fn insert_scan_results(&self, scan_id: &str, scanned_at: i64, entries: &[FolderEntry]) {
         let conn = self.conn.lock();
         let _ = conn.execute(
@@ -532,6 +701,7 @@ mod tests {
                 detected_type: "app_data".into(),
                 risk: "yellow".into(),
                 owner_app: Some("App".into()),
+                owner_vendor: None,
                 owner_source: Some("registry_name".into()),
                 confidence: 85,
                 is_ignored: false,
@@ -539,6 +709,10 @@ mod tests {
                 exists: true,
                 last_verified_at: 0,
                 first_seen_at: None,
+is_new: false,
+                created_at: 0,
+                is_link: false,
+                is_container: false,
             }],
             files: Vec::new(),
             dirs_scanned: 5,

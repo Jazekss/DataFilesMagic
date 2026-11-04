@@ -1,20 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import type { FolderEntry, ScanProgress, ScanReport } from "../types";
+import type { FolderEntry, ScanProgress, ScanReport, ScanTarget } from "../types";
 import {
   cancelScan,
-  getDefaultTargets,
+  fmtBytes,
+  fmtDate,
   getLastReport,
+  getScanTargets,
   getSetting,
+  identifyFolders,
   isTauri,
+  markIdentifiedApp,
+  openExternal,
+  pauseScan,
+  registerCustomApp,
+  resumeScan,
+  setFolderOverride,
   setSetting,
   startScan,
 } from "../lib/api";
+import type { FolderIdentity } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
+import type { TFunction } from "../lib/types";
 import { DataTable } from "../components/DataTable";
 import { DetailsModal } from "../components/DetailsModal";
+import { FolderBrowser } from "../components/FolderBrowser";
+import { ContextMenu, type CtxState } from "../components/ContextMenu";
+import { Tabs } from "../components/Tabs";
 import { folderColumns, pathContextMenu } from "../lib/columns";
 import {
   drainLookups,
@@ -22,36 +36,90 @@ import {
   lookupQueueSize,
 } from "../lib/lookup/lookupQueue";
 import { parentOf } from "../lib/api";
+import { collapseOwned } from "../lib/collapse";
+
+/** Short localized label for well-known scan targets, else the basename. */
+function targetLabel(t: TFunction, tgt: ScanTarget): string {
+  const p = tgt.path.replace(/[\\/]+$/, "").toLowerCase();
+  if (tgt.kind === "drive") return t("scan.wholeDrive");
+  if (p.endsWith("\\appdata\\local")) return t("scope.appdata_local");
+  if (p.endsWith("\\appdata\\roaming")) return t("scope.appdata_roaming");
+  if (p.endsWith("\\appdata\\locallow")) return t("scope.appdata_locallow");
+  if (p.endsWith("\\documents")) return t("scope.documents");
+  if (p.endsWith("\\downloads")) return t("scope.downloads");
+  if (p.endsWith("\\saved games")) return t("scope.savedgames");
+  if (p.endsWith("\\programdata")) return t("scope.programdata");
+  if (p.endsWith("\\program files (x86)")) return t("scope.programfiles_x86");
+  if (p.endsWith("\\program files")) return t("scope.programfiles");
+  if (/\\users\\[^\\]+$/.test(p)) return t("scan.userProfile");
+  return tgt.path.split(/[\\/]/).filter(Boolean).pop() || tgt.path;
+}
 
 export function Scan() {
   const { t } = useI18n();
   const { settings } = useSettings();
-  const [targets, setTargets] = useState<string[]>([]);
+  const [targets, setTargets] = useState<ScanTarget[]>([]);
   const [checked, setChecked] = useState<Set<string>>(new Set());
-  const [custom, setCustom] = useState("");
   const [customTargets, setCustomTargets] = useState<string[]>([]);
+  const [customApps, setCustomApps] = useState<{ path: string }[]>([]);
   const [privates, setPrivates] = useState<{ path: string; mode: string }[]>([]);
-  const [restrictOpen, setRestrictOpen] = useState(false);
-  const [rPath, setRPath] = useState("");
-  const [rHide, setRHide] = useState(false);
-  const [rShowSize, setRShowSize] = useState(true);
+  const [folderOpen, setFolderOpen] = useState(false);
+  const [fPath, setFPath] = useState("");
+  const [fName, setFName] = useState("");
+  const [fOwner, setFOwner] = useState("");
+  const [fNote, setFNote] = useState("");
+  const [fTarget, setFTarget] = useState(true);
+  const [fApp, setFApp] = useState(false);
+  const [fGame, setFGame] = useState(false);
+  const [fPrivate, setFPrivate] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [running, setRunning] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
   const [report, setReport] = useState<ScanReport | null>(null);
   const [scope, setScope] = useState("all");
+  const [view, setView] = useState<"flat" | "owner">("flat");
+  const [showSub, setShowSub] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
+  const [gctx, setGctx] = useState<CtxState | null>(null);
   const [detail, setDetail] = useState<FolderEntry | null>(null);
+  const [deniedOpen, setDeniedOpen] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [browse, setBrowse] = useState<FolderEntry | null>(null);
+  // path -> offline identification (filled in the background)
+  const [ids, setIds] = useState<Record<string, FolderIdentity>>({});
+  const [identifying, setIdentifying] = useState(false);
   const unlisten = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    getDefaultTargets().then((list) => {
+    Promise.all([
+      getScanTargets(),
+      getSetting("customTargets"),
+      getSetting("scan.checked"),
+    ]).then(([list, customRaw, checkedRaw]) => {
       setTargets(list);
-      setChecked(new Set(list.slice(0, 2))); // default: drive + user profile
+      let custom: string[] = [];
+      try {
+        const parsed = customRaw ? (JSON.parse(customRaw) as string[]) : [];
+        if (Array.isArray(parsed)) custom = parsed;
+      } catch { /* ignore */ }
+      setCustomTargets(custom);
+      // Restore the persisted selection; default = system drive only.
+      const known = new Set([...list.map((x) => x.path), ...custom]);
+      try {
+        const saved = checkedRaw ? (JSON.parse(checkedRaw) as string[]) : null;
+        if (Array.isArray(saved) && saved.length) {
+          setChecked(new Set(saved.filter((p) => known.has(p))));
+          return;
+        }
+      } catch { /* ignore */ }
+      const sysDrive = list.find((x) => x.kind === "drive");
+      setChecked(new Set(sysDrive ? [sysDrive.path] : []));
     });
     getLastReport().then(setReport);
-    getSetting("customTargets").then((v) => {
+    getSetting("customApps").then((v) => {
       try {
-        const list = v ? (JSON.parse(v) as string[]) : [];
-        if (Array.isArray(list)) setCustomTargets(list);
+        const list = v ? (JSON.parse(v) as { path: string }[]) : [];
+        if (Array.isArray(list)) setCustomApps(list);
       } catch { /* ignore */ }
     });
     getSetting("privateFolders").then((v) => {
@@ -65,6 +133,7 @@ export function Scan() {
         setProgress(e.payload);
         if (e.payload.done) {
           setRunning(false);
+          setScanOpen(false);
           getLastReport().then((r) => {
             setReport(r);
             // Queue sanitized names of unowned folders for the lookup
@@ -78,6 +147,45 @@ export function Scan() {
               }
             }
             drainLookups();
+            // Background identification of portable/unregistered folders:
+            // reads exe metadata/manifests on a worker thread so results
+            // are ready before the user opens "Help to find".
+            const paths = (r?.folders ?? [])
+              .filter((f) => f.detected_type === "portable_app")
+              .map((f) => f.path);
+            if (paths.length) {
+              setIdentifying(true);
+              identifyFolders(paths)
+                .then(async (list) => {
+                  setIds((prev) => {
+                    const next = { ...prev };
+                    for (const x of list) next[x.path.toLowerCase()] = x;
+                    return next;
+                  });
+                  // Autonomy: strong identifications (exe version info,
+                  // Steam manifest, package.json) are registered straight
+                  // away - the user only reviews what stays unknown.
+                  const strong = list.filter(
+                    (x) => x.confidence >= 80 && x.product_name,
+                  );
+                  if (strong.length) {
+                    for (const x of strong) {
+                      await markIdentifiedApp(
+                        { path: x.path, name: x.product_name! },
+                        x,
+                      );
+                    }
+                    getLastReport().then(setReport);
+                    getSetting("customApps").then((v) => {
+                      try {
+                        const l = v ? (JSON.parse(v) as { path: string }[]) : [];
+                        if (Array.isArray(l)) setCustomApps(l);
+                      } catch { /* ignore */ }
+                    });
+                  }
+                })
+                .finally(() => setIdentifying(false));
+            }
           });
         }
       }).then((u) => {
@@ -87,37 +195,109 @@ export function Scan() {
     return () => unlisten.current?.();
   }, []);
 
-  const start = useCallback(async () => {
-    const all = [...checked, ...customTargets].filter(Boolean);
+  const paused = !!progress?.paused && running;
+
+  const start = useCallback(async (merge = false) => {
+    const all = [...checked].filter(Boolean);
     if (all.length === 0) return;
     setRunning(true);
     setProgress(null);
+    setScanOpen(true);
     try {
-      await startScan(all);
+      await startScan(all, merge);
       if (!isTauri) {
         // Demo mode: show the bundled report immediately.
         setRunning(false);
+        setScanOpen(false);
         getLastReport().then(setReport);
       }
     } catch {
       setRunning(false);
+      setScanOpen(false);
     }
-  }, [checked, customTargets]);
+  }, [checked]);
 
   const cancel = useCallback(async () => {
     await cancelScan();
     setRunning(false);
   }, []);
 
-  const addCustom = useCallback((p: string) => {
-    const v = p.trim();
-    if (v && !customTargets.includes(v)) {
-      const next = [...customTargets, v];
-      setCustomTargets(next);
-      setSetting("customTargets", JSON.stringify(next));
+  const togglePause = useCallback(async () => {
+    if (paused) await resumeScan();
+    else await pauseScan();
+  }, [paused]);
+
+  const resetFolderForm = () => {
+    setFPath("");
+    setFName("");
+    setFOwner("");
+    setFNote("");
+    setFTarget(true);
+    setFApp(false);
+    setFGame(false);
+    setFPrivate(false);
+  };
+
+  const openFolderModal = (priv: boolean) => {
+    resetFolderForm();
+    setFTarget(!priv);
+    setFPrivate(priv);
+    setFolderOpen(true);
+  };
+
+  // "Scan & add": registers the folder per the chosen type(s) and runs a
+  // merge scan on just that path so it shows up in results immediately.
+  const addFolder = useCallback(async () => {
+    const v = fPath.trim();
+    if (!v) {
+      setFolderOpen(false);
+      return;
     }
-    setCustom("");
-  }, [customTargets]);
+    if (fPrivate) {
+      if (!privates.some((x) => x.path === v)) {
+        // "count": the folder's size is measured (so disk usage is honest)
+        // but its contents are never listed as individual entries.
+        const next = [...privates, { path: v, mode: "count" }];
+        setPrivates(next);
+        setSetting("privateFolders", JSON.stringify(next));
+      }
+    } else {
+      if (fTarget && !customTargets.includes(v)) {
+        const next = [...customTargets, v];
+        setCustomTargets(next);
+        setSetting("customTargets", JSON.stringify(next));
+      }
+      if (fTarget) {
+        setChecked((prev) => {
+          const next = new Set(prev).add(v);
+          setSetting("scan.checked", JSON.stringify([...next]));
+          return next;
+        });
+      }
+      if (fApp || fGame) {
+        await registerCustomApp({
+          path: v,
+          name: fName.trim() || undefined,
+          type: fGame ? "game" : "program",
+          publisher: fOwner.trim() || undefined,
+          note: fNote.trim() || undefined,
+        });
+      } else if (fNote.trim()) {
+        await setFolderOverride(v, "", "", fNote.trim());
+      }
+      if (isTauri) {
+        setRunning(true);
+        setProgress(null);
+        setScanOpen(true);
+        startScan([v], true).catch(() => {
+          setRunning(false);
+          setScanOpen(false);
+        });
+      }
+    }
+    setFolderOpen(false);
+    resetFolderForm();
+  }, [fPath, fPrivate, fTarget, fApp, fGame, fName, fOwner, fNote, privates, customTargets]);
 
   const removeCustom = useCallback((p: string) => {
     setCustomTargets((prev) => {
@@ -127,22 +307,6 @@ export function Scan() {
     });
   }, []);
 
-  // Restrict dialog -> mode: hide+showSize = "count", hide+noSize = "ignore",
-  // not hidden = "noscan" (listed, contents not scanned).
-  const addRestricted = useCallback(() => {
-    const v = rPath.trim();
-    if (!v || privates.some((x) => x.path === v)) {
-      setRestrictOpen(false);
-      return;
-    }
-    const mode = rHide ? (rShowSize ? "count" : "ignore") : "noscan";
-    const next = [...privates, { path: v, mode }];
-    setPrivates(next);
-    setSetting("privateFolders", JSON.stringify(next));
-    setRestrictOpen(false);
-    setRPath("");
-  }, [rPath, rHide, rShowSize, privates]);
-
   const removePrivate = useCallback((p: string) => {
     setPrivates((prev) => {
       const next = prev.filter((x) => x.path !== p);
@@ -151,16 +315,59 @@ export function Scan() {
     });
   }, []);
 
-  const browse = useCallback(async () => {
-    if (!isTauri) return;
-    const picked = await openDialog({ directory: true });
-    if (typeof picked === "string") addCustom(picked);
-  }, [addCustom]);
-
   const fCols = folderColumns(t, {
     show: ["status"],
     hide: ["files", "folders", "confidence"],
   });
+
+  const reload = useCallback(() => {
+    getLastReport().then(setReport);
+    getSetting("customApps").then((v) => {
+      try {
+        const list = v ? (JSON.parse(v) as { path: string }[]) : [];
+        if (Array.isArray(list)) setCustomApps(list);
+      } catch { /* ignore */ }
+    });
+  }, []);
+
+  // Portable candidates: folders with app markers (.exe, engine files)
+  // not yet registered - offered for one-click "Add" after a scan.
+  const portableCandidates = (report?.folders ?? []).filter(
+    (f) =>
+      f.detected_type === "portable_app" &&
+      f.exists !== false &&
+      !f.is_ignored &&
+      !f.is_container &&
+      !customApps.some((c) => c.path.toLowerCase() === f.path.toLowerCase()),
+  );
+
+  const addCandidate = useCallback(
+    (f: FolderEntry) => {
+      markIdentifiedApp(f, ids[f.path.toLowerCase()]).then(reload);
+    },
+    [ids, reload],
+  );
+
+  // Identify any candidates missing from the background pass when the
+  // "Help to find" modal opens.
+  useEffect(() => {
+    if (!findOpen) return;
+    const missing = portableCandidates
+      .filter((f) => !ids[f.path.toLowerCase()])
+      .map((f) => f.path);
+    if (!missing.length) return;
+    setIdentifying(true);
+    identifyFolders(missing)
+      .then((list) =>
+        setIds((prev) => {
+          const next = { ...prev };
+          for (const x of list) next[x.path.toLowerCase()] = x;
+          return next;
+        }),
+      )
+      .finally(() => setIdentifying(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [findOpen]);
 
   // Scope tabs: one per scan target; custom targets get an accent tint.
   const isCustomScope = (p: string) =>
@@ -173,9 +380,12 @@ export function Scan() {
     },
     ...(report?.targets ?? []).map((tgt) => {
       const clean = tgt.replace(/[\\/]+$/, "");
+      const prof = clean.match(/\\Users\\([^\\]+)\\AppData\\([^\\]+)$/i);
       const label = tgt === clean + "\\" || /^[a-z]:\\$/i.test(tgt)
         ? tgt
-        : clean.split(/[\\/]/).pop() || tgt;
+        : prof
+          ? `${prof[1]} · ${prof[2]}`
+          : clean.split(/[\\/]/).pop() || tgt;
       const rows = (report?.folders ?? []).filter((f) =>
         f.path.toLowerCase().startsWith(tgt.toLowerCase()),
       );
@@ -187,20 +397,142 @@ export function Scan() {
       };
     }),
   ];
-  const scopeRows =
+  const scopeRowsAll =
     scope === "all"
       ? (report?.folders ?? [])
       : (report?.folders ?? []).filter((f) =>
           f.path.toLowerCase().startsWith(scope.toLowerCase()),
         );
+  // Only the app's main folder by default; subfolders on request.
+  const collapsed = collapseOwned(scopeRowsAll);
+  const scopeRows = showSub ? scopeRowsAll : collapsed.rows;
+  const subToggle = (
+    <button className="btn" onClick={() => setShowSub((v) => !v)}>
+      {showSub
+        ? t("scan.hideSub")
+        : t("scan.showSub", { count: collapsed.hidden })}
+    </button>
+  );
+  // Owner grouping for the collapsible results view - same rows, one
+  // expandable section per VENDOR (all NVIDIA products under "NVIDIA",
+  // Steam under "Valve", ...) falling back to the app name.
+  const ownerGroups = (() => {
+    const m = new Map<string, FolderEntry[]>();
+    for (const f of scopeRows) {
+      const k = f.owner_vendor || f.owner_app || "";
+      const g = m.get(k);
+      if (g) g.push(f);
+      else m.set(k, [f]);
+    }
+    return [...m.entries()]
+      .map(([owner, rows]) => ({
+        owner: owner || t("appdata.noOwner"),
+        rows: [...rows].sort((a, b) => b.size_bytes - a.size_bytes),
+        bytes: rows
+          .filter((r) => !r.is_container)
+          .reduce((s, r) => s + r.size_bytes, 0),
+        count: rows.filter((r) => !r.is_container).length,
+      }))
+      .sort((a, b) => b.bytes - a.bytes);
+  })();
+  const persistChecked = (next: Set<string>) =>
+    setSetting("scan.checked", JSON.stringify([...next]));
+
   const toggle = (target: string, on: boolean) => {
     setChecked((prev) => {
       const next = new Set(prev);
       if (on) next.add(target);
       else next.delete(target);
+      persistChecked(next);
       return next;
     });
   };
+
+  const toggleMany = (paths: string[], on: boolean) => {
+    setChecked((prev) => {
+      const next = new Set(prev);
+      for (const p of paths) {
+        if (on) next.add(p);
+        else next.delete(p);
+      }
+      persistChecked(next);
+      return next;
+    });
+  };
+
+  // Compact layout: drive roots in one row; below them the system-drive
+  // folders (AppData is one item covering Local/Roaming/LocalLow).
+  const driveTargets = targets.filter((x) => x.kind === "drive");
+  const folderTargets = targets.filter((x) => x.kind !== "drive");
+  const isAppData = (x: ScanTarget) =>
+    /\\appdata\\(local|roaming|locallow)$/i.test(x.path);
+  const appdataPaths = folderTargets.filter(isAppData).map((x) => x.path);
+  const isProfileRoot = (x: ScanTarget) =>
+    /\\users\\[^\\]+$/.test(x.path.toLowerCase());
+  const profileTargets = folderTargets.filter(isProfileRoot);
+  const sysOrder = (p: string) => {
+    const lp = p.toLowerCase();
+    if (lp.endsWith("\\program files")) return 0;
+    if (lp.endsWith("\\program files (x86)")) return 1;
+    if (lp.endsWith("\\programdata")) return 2;
+    return 3;
+  };
+  // Defaults grid: system targets first, then per-profile user folders
+  // (Documents/Downloads/Saved Games for each profile).
+  const otherFolderTargets = folderTargets
+    .filter((x) => !isAppData(x) && !isProfileRoot(x))
+    .sort((a, b) => {
+      const ka = a.kind === "system" ? 0 : 1;
+      const kb = b.kind === "system" ? 0 : 1;
+      return ka - kb || sysOrder(a.path) - sysOrder(b.path);
+    });
+
+  const progressBody = (
+    <>
+      <div className={running && !paused ? "progress indeterminate" : "progress"}>
+        <div style={{ width: running ? undefined : "100%" }} />
+      </div>
+      <div className="scan-current" style={{ marginTop: 6 }}>
+        {paused ? t("scan.paused") : progress?.current_path || ""}
+      </div>
+      <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
+        {progress
+          ? `${t("table.folders")}: ${progress.dirs_scanned} · ${t("table.files")}: ${progress.files_seen} · ${t("common.items", { count: progress.entries_found })}`
+          : ""}
+      </div>
+      {report && !running && (
+        <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+          {t("scan.knownOwners", {
+            count: report.folders.filter((f) => f.owner_app).length,
+          })}{" "}
+          ·{" "}
+          {t("scan.unknownFolders", {
+            count: report.folders.filter(
+              (f) => !f.owner_app && f.risk !== "red",
+            ).length,
+          })}{" "}
+          ·{" "}
+          {t("scan.portableFound", {
+            count: report.folders.filter(
+              (f) => f.detected_type === "portable_app",
+            ).length,
+          })}{" "}
+          ·{" "}
+          {t("lookup.queue", { count: lookupQueueSize() })}{" "}
+          · {t("scan.restrictedCount", { count: privates.length })} ·{" "}
+          {t("scan.skippedCount", {
+            count: report.folders.filter(
+              (f) => f.note?.startsWith("private") || f.is_ignored,
+            ).length,
+          })}{" "}
+          ·{" "}
+          {settings.onlineLookup
+            ? t("lookup.enabled")
+            : t("lookup.disabled")}
+        </div>
+      )}
+    </>
+  );
 
   return (
     <>
@@ -211,14 +543,22 @@ export function Scan() {
         </div>
         <div className="row-actions">
           {running ? (
-            <button className="btn danger" onClick={cancel}>
-              {t("scan.cancel")}
-            </button>
+            <>
+              <button className="btn" onClick={() => setScanOpen(true)}>
+                {t("scan.showProgress")}
+              </button>
+              <button className="btn" onClick={togglePause}>
+                {paused ? t("scan.resume") : t("scan.pause")}
+              </button>
+              <button className="btn danger" onClick={cancel}>
+                {t("scan.cancel")}
+              </button>
+            </>
           ) : (
             <button
               className="btn primary"
-              onClick={start}
-              disabled={checked.size + customTargets.length === 0}
+              onClick={() => start()}
+              disabled={checked.size === 0}
             >
               {t("scan.start")}
             </button>
@@ -232,260 +572,649 @@ export function Scan() {
           <span className="spacer" />
           <button
             className="btn"
-            onClick={() => setChecked(new Set(targets))}
+            onClick={() => {
+              const next = new Set([
+                ...targets.map((x) => x.path),
+                ...customTargets,
+              ]);
+              setChecked(next);
+              persistChecked(next);
+            }}
           >
             {t("scan.selectAll")}
           </button>
-          <button className="btn" onClick={() => setChecked(new Set())}>
+          <button
+            className="btn"
+            onClick={() => {
+              setChecked(new Set());
+              persistChecked(new Set());
+            }}
+          >
             {t("scan.selectNone")}
           </button>
           <button
             className="btn"
-            onClick={browse}
-            disabled={!isTauri}
-            title={t("scan.customPath")}
+            onClick={() => openFolderModal(false)}
+            title={t("scan.addCustomHover")}
           >
             {t("scan.addCustom")}
           </button>
-          <button className="btn" onClick={() => setRestrictOpen(true)}>
-            {t("scan.restrictBtn")}
+          <button
+            className="btn"
+            onClick={() => openFolderModal(true)}
+            title={t("scan.addPrivateHover")}
+          >
+            {t("scan.addPrivate")}
+          </button>
+          <button
+            className="btn"
+            onClick={() => setDeniedOpen(true)}
+            disabled={!report || report.denied_paths.length === 0}
+          >
+            {t("scan.deniedBtn", { count: report?.denied_paths.length ?? 0 })}
           </button>
         </div>
-        <div className="panel-body" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 20px" }}>
-          {targets.map((target) => (
-            <label className="check" key={target}>
-              <input
-                type="checkbox"
-                checked={checked.has(target)}
-                onChange={(e) => toggle(target, e.target.checked)}
-              />
-              <span className="mono">{target}</span>
-            </label>
-          ))}
-        </div>
-      </div>
-
-      <div className="panel">
-        <div className="panel-head">{t("scan.customSection")}</div>
-        <div className="panel-body flex">
-          <input
-            className="input grow"
-            placeholder={t("scan.customPath")}
-            value={custom}
-            onChange={(e) => setCustom(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && addCustom(custom)}
-          />
-          <button className="btn" onClick={() => addCustom(custom)}>
-            {t("scan.add")}
-          </button>
-          <button className="btn" onClick={browse} disabled={!isTauri}>
-            {t("scan.browse")}
-          </button>
-        </div>
-        {customTargets.length > 0 && (
-          <div className="panel-body" style={{ paddingTop: 0 }}>
-            {customTargets.map((c) => (
-              <label className="check custom-target" key={c}>
-                <input type="checkbox" checked onChange={() => removeCustom(c)} />
-                <span className="mono">{c}</span>
-                <button
-                  className="btn"
-                  style={{ padding: "0 6px", fontSize: 10 }}
-                  title={t("scan.remove")}
-                  onClick={() => removeCustom(c)}
+        <div className="panel-body">
+          {/* Three stacked bands: defaults wrap into two grid rows,
+              custom targets live on their own scrollable row, private
+              exclusions are always the last band. Each band scrolls
+              sideways (never vertically); full path = tooltip. */}
+          <div className="tgt-flow">
+            <div className="tgt-defaults">
+              {driveTargets.map((d) => (
+                <label
+                  className="check tgt-chip"
+                  key={d.path}
+                  title={d.path}
                 >
-                  ✕
-                </button>
-              </label>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="panel">
-        <div className="panel-head">
-          {t("scan.privateSection")}
-          <span className="count">{privates.length}</span>
-          <span className="spacer" />
-          <button className="btn" onClick={() => setRestrictOpen(true)}>
-            {t("scan.restrictBtn")}
-          </button>
-        </div>
-        {privates.length > 0 && (
-          <div className="panel-body" style={{ paddingTop: 0 }}>
-            {privates.map((p) => (
-              <div key={p.path} className="check" style={{ justifyContent: "space-between" }}>
-                <span>
-                  <span className="mono">{p.path}</span>
-                  <span className="muted" style={{ marginLeft: 8 }}>
-                    {t(`scan.private_${p.mode}`)}
+                  <input
+                    type="checkbox"
+                    checked={checked.has(d.path)}
+                    onChange={(e) => toggle(d.path, e.target.checked)}
+                  />
+                  <span className="mono">{d.path}</span>
+                </label>
+              ))}
+              {appdataPaths.length > 0 && (
+                <label
+                  className="check tgt-chip"
+                  key="appdata"
+                  title={appdataPaths.join("\n")}
+                >
+                  <input
+                    type="checkbox"
+                    checked={appdataPaths.every((p) => checked.has(p))}
+                    ref={(el) => {
+                      if (el) {
+                        const some = appdataPaths.some((p) => checked.has(p));
+                        el.indeterminate =
+                          some && !appdataPaths.every((p) => checked.has(p));
+                      }
+                    }}
+                    onChange={(e) =>
+                      toggleMany(appdataPaths, e.target.checked)
+                    }
+                  />
+                  <span>{t("scope.appdata")}</span>
+                </label>
+              )}
+              {profileTargets.map((pt) => (
+                <label
+                  className="check tgt-chip"
+                  key={pt.path}
+                  title={pt.path}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked.has(pt.path)}
+                    onChange={(e) => toggle(pt.path, e.target.checked)}
+                  />
+                  <span>
+                    {t("scan.userProfile")} (
+                    {pt.path.split(/[\\/]/).filter(Boolean).pop()})
                   </span>
-                </span>
-                <button
-                  className="btn"
-                  style={{ padding: "0 6px", fontSize: 10 }}
-                  onClick={() => removePrivate(p.path)}
+                </label>
+              ))}
+              {otherFolderTargets.map((tgt) => (
+                <label
+                  className="check tgt-chip"
+                  key={tgt.path}
+                  title={tgt.path}
                 >
-                  ✕
-                </button>
+                  <input
+                    type="checkbox"
+                    checked={checked.has(tgt.path)}
+                    onChange={(e) => toggle(tgt.path, e.target.checked)}
+                  />
+                  <span>{targetLabel(t, tgt)}</span>
+                </label>
+              ))}
+            </div>
+            {customTargets.length > 0 && (
+              <div className="tgt-row">
+                {customTargets.map((c) => (
+                  <label
+                    className="check tgt-chip is-custom"
+                    key={c}
+                    title={c}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked.has(c)}
+                      onChange={(e) => toggle(c, e.target.checked)}
+                    />
+                    <span className="mono">
+                      {c.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || c}
+                    </span>
+                    <button
+                      className="tgt-x"
+                      title={t("scan.remove")}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        removeCustom(c);
+                        toggle(c, false);
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </label>
+                ))}
               </div>
-            ))}
+            )}
+            {privates.length > 0 && (
+              <div className="tgt-row">
+                {privates.map((p) => (
+                  <div
+                    className="tgt-chip is-private"
+                    key={p.path}
+                    title={`${p.path} — ${t(`scan.private_${p.mode}`)}`}
+                  >
+                    <span className="mono">
+                      {p.path
+                        .replace(/[\\/]+$/, "")
+                        .split(/[\\/]/)
+                        .pop() || p.path}
+                    </span>
+                    <button
+                      className="tgt-x"
+                      title={t("scan.remove")}
+                      onClick={() => removePrivate(p.path)}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-        )}
+        </div>
       </div>
 
-      {(running || progress) && (
+      {/* Compact status when the scan modal was dismissed mid-run. */}
+      {running && !scanOpen && (
         <div className="panel">
           <div className="panel-head">
-            {running ? t("scan.scanning") : progress?.cancelled ? t("scan.cancelled") : t("scan.done")}
+            {paused ? t("scan.paused") : t("scan.scanning")}
+            <span className="count">
+              {progress ? `${progress.dirs_scanned} dirs` : ""}
+            </span>
+            <span className="spacer" />
+            <button className="btn" onClick={() => setScanOpen(true)}>
+              {t("scan.showProgress")}
+            </button>
+            <button className="btn" onClick={togglePause}>
+              {paused ? t("scan.resume") : t("scan.pause")}
+            </button>
+            <button className="btn danger" onClick={cancel}>
+              {t("scan.cancel")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!running && progress && (
+        <div className="panel">
+          <div className="panel-head">
+            {progress.cancelled ? t("scan.cancelled") : t("scan.done")}
+            <span className="spacer" />
+            {progress.cancelled ? (
+              <button className="btn primary" onClick={() => start(true)}>
+                {t("scan.resumeScan")}
+              </button>
+            ) : (
+              <>
+                {portableCandidates.length > 0 && (
+                  <button className="btn" onClick={() => setFindOpen(true)}>
+                    {t("scan.helpFind")} ({portableCandidates.length})
+                  </button>
+                )}
+                <button className="btn" onClick={() => start()}>
+                  {t("scan.rescan")}
+                </button>
+              </>
+            )}
           </div>
           <div className="panel-body">
-            <div className={running ? "progress indeterminate" : "progress"}>
-              <div style={{ width: running ? undefined : "100%" }} />
-            </div>
-            <div className="scan-current" style={{ marginTop: 6 }}>
-              {progress?.current_path || ""}
-            </div>
-            <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
-              {progress
-                ? `${t("table.folders")}: ${progress.dirs_scanned} · ${t("table.files")}: ${progress.files_seen} · ${t("common.items", { count: progress.entries_found })}`
-                : ""}
-            </div>
-            {report && (
-              <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
-                {t("scan.knownOwners", {
-                  count: report.folders.filter((f) => f.owner_app).length,
-                })}{" "}
-                ·{" "}
-                {t("scan.unknownFolders", {
-                  count: report.folders.filter(
-                    (f) => !f.owner_app && f.risk !== "red",
-                  ).length,
-                })}{" "}
-                ·{" "}
-                {t("lookup.queue", { count: lookupQueueSize() })}{" "}
-                · {t("scan.restrictedCount", { count: privates.length })} ·{" "}
-                {t("scan.skippedCount", {
-                  count: report.folders.filter(
-                    (f) => f.note?.startsWith("private") || f.is_ignored,
-                  ).length,
-                })}{" "}
-                ·{" "}
-                {settings.onlineLookup
-                  ? t("lookup.enabled")
-                  : t("lookup.disabled")}
-              </div>
+            {progressBody}
+            {portableCandidates.length > 0 && (
+              <>
+                <div className="modal-sec" style={{ marginTop: 10 }}>
+                  {t("scan.portableCandidates")}
+                </div>
+                {portableCandidates.slice(0, 8).map((f) => (
+                  <div className="check" key={f.path}>
+                    <span className="mono">{f.path}</span>
+                    <button
+                      className="btn"
+                      style={{ padding: "0 8px", fontSize: 11 }}
+                      onClick={() => addCandidate(f)}
+                    >
+                      {t("scan.add")}
+                    </button>
+                  </div>
+                ))}
+                {portableCandidates.length > 8 && (
+                  <div className="muted" style={{ fontSize: 11 }}>
+                    +{portableCandidates.length - 8} {t("common.more")}
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
       )}
 
-      <DataTable
-        tableId="scan_results"
-        title={t("scan.results")}
-        columns={fCols}
-        tabs={scopeTabs}
-        activeTab={scope}
-        onTabChange={setScope}
-        rows={scopeRows}
-        rowKey={(r) => r.path}
-        tooltips={settings.tooltips}
-        contextMenu={pathContextMenu(t, fCols, { info: setDetail })}
-        onRowDblClick={setDetail}
-        rowClassName={(r) =>
-          r.first_seen_at && r.first_seen_at === report?.finished_at
-            ? "is-new"
-            : undefined
-        }
-        style={{ flex: 1 }}
-      />
+      {view === "flat" ? (
+        <DataTable
+          tableId="scan_results"
+          title={
+            report
+              ? `${t("scan.results")} (${scopeRows.length})`
+              : t("scan.results")
+          }
+          columns={fCols}
+          tabs={scopeTabs}
+          activeTab={scope}
+          onTabChange={setScope}
+          rows={scopeRows}
+          rowKey={(r) => r.path}
+          tooltips={settings.tooltips}
+          contextMenu={pathContextMenu(t, fCols, {
+            info: setDetail,
+            portable: true,
+            browse: setBrowse,
+            onChanged: reload,
+        })}
+          onRowDblClick={setDetail}
+          rowClassName={(r) => (r.is_new ? "is-new" : undefined)}
+          headExtra={
+            <>
+              {subToggle}
+              <button className="btn" onClick={() => setView("owner")}>
+                {t("scan.groupByOwner")}
+              </button>
+            </>
+          }
+          style={{ flex: 1 }}
+        />
+      ) : (
+        <div className="panel" style={{ flex: 1, minHeight: 0 }}>
+          <div className="panel-head">
+            {t("scan.results")} ({scopeRows.length})
+            <span className="spacer" />
+            {subToggle}
+            <button className="btn" onClick={() => setView("flat")}>
+              {t("scan.viewFlat")}
+            </button>
+          </div>
+          <Tabs tabs={scopeTabs} active={scope} onChange={setScope} />
+          <div style={{ flex: 1, overflow: "auto", minHeight: 0 }}>
+            {ownerGroups.map((g) => {
+              const open = openGroups.has(g.owner);
+              return (
+                <div key={g.owner}>
+                  <div
+                    className="og-head"
+                    onClick={() => {
+                      setOpenGroups((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(g.owner)) next.delete(g.owner);
+                        else next.add(g.owner);
+                        return next;
+                      });
+                    }}
+                  >
+                    <span style={{ width: 14 }}>{open ? "▾" : "▸"}</span>
+                    <span>{g.owner}</span>
+                    <span className="muted">
+                      {g.count} {t("table.folders").toLowerCase()}
+                    </span>
+                    <span className="spacer" />
+                    <span className="num">{fmtBytes(g.bytes)}</span>
+                  </div>
+                  {open &&
+                    g.rows.map((f) => (
+                      <div
+                        className="og-row"
+                        key={f.path}
+                        onDoubleClick={() => setDetail(f)}
+                        onContextMenu={(e) => {
+                          const items = pathContextMenu(t, fCols, {
+                            info: setDetail,
+                            portable: true,
+                            browse: setBrowse,
+                            onChanged: reload,
+                          })(f, null);
+                          if (items?.length) {
+                            e.preventDefault();
+                            setGctx({ x: e.clientX, y: e.clientY, items });
+                          }
+                        }}
+                      >
+                        <span
+                          className="mono"
+                          style={{ flex: 1 }}
+                          title={f.path}
+                        >
+                          {f.name}
+                          <span className="muted"> — {f.path}</span>
+                        </span>
+                        <span
+                          className="num"
+                          style={{ width: 80, textAlign: "right" }}
+                        >
+                          {fmtBytes(f.size_bytes)}
+                        </span>
+                        <span
+                          className="muted"
+                          style={{ width: 100, fontSize: 11 }}
+                        >
+                          {fmtDate(f.modified_at)}
+                        </span>
+                      </div>
+                    ))}
+                </div>
+              );
+            })}
+            {ownerGroups.length === 0 && (
+              <div className="empty-state">{t("scan.noResults")}</div>
+            )}
+          </div>
+        </div>
+      )}
+      <ContextMenu state={gctx} onClose={() => setGctx(null)} />
       <DetailsModal
         entry={detail}
         onClose={() => setDetail(null)}
-        onChanged={() => getLastReport().then(setReport)}
+        onChanged={reload}
       />
+      <FolderBrowser root={browse} onClose={() => setBrowse(null)} />
 
-      {restrictOpen && (
-        <div className="modal-backdrop" onClick={() => setRestrictOpen(false)}>
+      {/* "Help to find": identify portable/unregistered folders - per-item
+          web search (opens the browser) and one-click registration. */}
+      {findOpen && (
+        <div className="modal-backdrop" onClick={() => setFindOpen(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head">{t("scan.restrictTitle")}</div>
+            <div className="modal-head">
+              {t("scan.helpFind")}
+              <span className="spacer" />
+              <button className="btn" onClick={() => setFindOpen(false)}>
+                ✕
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="muted" style={{ marginBottom: 8 }}>
+                {t("scan.helpFindHint")}
+                {identifying && ` ${t("scan.identifying")}`}
+              </div>
+              {portableCandidates.length === 0 && (
+                <div className="empty-state">{t("scan.noCandidates")}</div>
+              )}
+              {portableCandidates.map((f) => {
+                const id = ids[f.path.toLowerCase()];
+                const label = id?.product_name || f.name;
+                return (
+                  <div className="check" key={f.path}>
+                    <span className="mono" title={f.path}>
+                      {label}
+                      <span
+                        className="muted"
+                        style={{
+                          margin: "0 6px",
+                          fontSize: 10,
+                          color: id?.kind === "game" ? "var(--accent)" : undefined,
+                        }}
+                      >
+                        [{id?.kind === "game" ? t("scan.asGame") : t("apps.portable")}]
+                      </span>
+                      {id?.publisher && (
+                        <span className="muted">{id.publisher} · </span>
+                      )}
+                      <span className="muted">{f.path}</span>
+                    </span>
+                    <button
+                      className="btn"
+                      style={{ padding: "0 8px", fontSize: 11 }}
+                      onClick={() =>
+                        openExternal(
+                          `https://www.bing.com/search?q=${encodeURIComponent(
+                            `${label} ${id?.publisher ?? ""} windows program`,
+                          )}`,
+                        )
+                      }
+                    >
+                      {t("scan.searchWeb")}
+                    </button>
+                    <button
+                      className="btn"
+                      style={{ padding: "0 8px", fontSize: 11 }}
+                      onClick={() => addCandidate(f)}
+                    >
+                      {t("scan.add")}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="modal-foot">
+              <button
+                className="btn primary"
+                disabled={portableCandidates.length === 0}
+                onClick={async () => {
+                  for (const f of portableCandidates) {
+                    await markIdentifiedApp(f, ids[f.path.toLowerCase()]);
+                  }
+                  reload();
+                }}
+              >
+                {t("scan.addAll")} ({portableCandidates.length})
+              </button>
+              <button className="btn" onClick={() => setFindOpen(false)}>
+                {t("common.close")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Scan progress lives in an in-app modal while running. */}
+      {scanOpen && running && (
+        <div className="modal-backdrop" onClick={() => setScanOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              {paused ? t("scan.paused") : t("scan.scanning")}
+              <span className="spacer" />
+              <button className="btn" onClick={() => setScanOpen(false)}>
+                ✕
+              </button>
+            </div>
+            <div className="modal-body">{progressBody}</div>
+            <div className="modal-foot">
+              <button className="btn primary" onClick={togglePause}>
+                {paused ? t("scan.resume") : t("scan.pause")}
+              </button>
+              <button className="btn danger" onClick={cancel}>
+                {t("scan.cancel")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {folderOpen && (
+        <div className="modal-backdrop" onClick={() => setFolderOpen(false)}>
+          <div
+            className={"modal" + (fPrivate ? " private-modal" : "")}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-head">
+              {fPrivate ? t("scan.addPrivate") : t("scan.addCustom")}
+              <button className="btn" onClick={() => setFolderOpen(false)}>
+                ✕
+              </button>
+            </div>
             <div className="modal-body">
               <div className="filter-row">
                 <input
                   className="input grow"
-                  placeholder="D:\\Photos"
-                  value={rPath}
-                  onChange={(e) => setRPath(e.target.value)}
+                  placeholder="D:\\Games\\MyGame"
+                  value={fPath}
+                  onChange={(e) => setFPath(e.target.value)}
                 />
                 <button
                   className="btn"
                   disabled={!isTauri}
                   onClick={async () => {
                     const p = await openDialog({ directory: true });
-                    if (typeof p === "string") setRPath(p);
+                    if (typeof p === "string") setFPath(p);
                   }}
                 >
                   {t("scan.browse")}
                 </button>
               </div>
-              <label className="check" style={{ marginTop: 8 }}>
-                <input
-                  type="checkbox"
-                  checked={rHide}
-                  onChange={(e) => setRHide(e.target.checked)}
-                />
-                {t("scan.restrictHide")}
-              </label>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={rShowSize}
-                  disabled={!rHide}
-                  onChange={(e) => setRShowSize(e.target.checked)}
-                />
-                {t("scan.restrictShowSize")}
-              </label>
-              <div className="muted" style={{ marginTop: 6, fontSize: 11 }}>
-                {rHide
-                  ? rShowSize
-                    ? t("scan.privateCount")
-                    : t("scan.privateIgnore")
-                  : t("scan.privateNoscan")}
+              <div className="modal-sec">{t("scan.addAs")}</div>
+              <div className="filter-row">
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={fTarget}
+                    disabled={fPrivate}
+                    onChange={(e) => setFTarget(e.target.checked)}
+                  />
+                  {t("scan.asFolder")}
+                </label>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={fApp}
+                    disabled={fPrivate}
+                    onChange={(e) => setFApp(e.target.checked)}
+                  />
+                  {t("scan.asApp")}
+                </label>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={fGame}
+                    disabled={fPrivate}
+                    onChange={(e) => setFGame(e.target.checked)}
+                  />
+                  {t("scan.asGame")}
+                </label>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={fPrivate}
+                    onChange={(e) => {
+                      setFPrivate(e.target.checked);
+                      if (e.target.checked) {
+                        setFTarget(false);
+                        setFApp(false);
+                        setFGame(false);
+                      }
+                    }}
+                  />
+                  {t("scan.asPrivate")}
+                </label>
               </div>
+              {!fPrivate && (fApp || fGame) && (
+                <>
+                  <input
+                    className="input"
+                    style={{ marginTop: 8 }}
+                    placeholder={t("scan.customName")}
+                    value={fName}
+                    onChange={(e) => setFName(e.target.value)}
+                  />
+                  <input
+                    className="input"
+                    style={{ marginTop: 6 }}
+                    placeholder={t("table.publisher")}
+                    value={fOwner}
+                    onChange={(e) => setFOwner(e.target.value)}
+                  />
+                </>
+              )}
+              {!fPrivate && (
+                <input
+                  className="input"
+                  style={{ marginTop: 6 }}
+                  placeholder={t("detail.note")}
+                  value={fNote}
+                  onChange={(e) => setFNote(e.target.value)}
+                />
+              )}
+              {fPrivate && (
+                <div className="muted" style={{ marginTop: 8, fontSize: 11 }}>
+                  {t("scan.privateNote")}
+                </div>
+              )}
             </div>
             <div className="modal-foot">
-              <button className="btn" onClick={() => setRestrictOpen(false)}>
+              <button className="btn" onClick={() => setFolderOpen(false)}>
                 {t("detail.close")}
               </button>
               <button
                 className="btn primary"
-                onClick={addRestricted}
-                disabled={!rPath.trim()}
+                onClick={addFolder}
+                disabled={!fPath.trim() || (!fPrivate && !fTarget && !fApp && !fGame)}
               >
-                {t("scan.add")}
+                {fPrivate ? t("scan.add") : t("scan.scanAndAdd")}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {report && report.denied_paths.length > 0 && (
-        <div className="panel">
-          <div className="panel-head">
-            {t("scan.denied")} ({report.denied_paths.length})
-          </div>
-          <div className="table-wrap" style={{ maxHeight: 140 }}>
-            <table className="dtable">
-              <tbody>
-                {report.denied_paths.map((p) => (
-                  <tr key={p}>
-                    <td>
-                      <span className="path">{p}</span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      {deniedOpen && report && report.denied_paths.length > 0 && (
+        <div className="modal-backdrop" onClick={() => setDeniedOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              {t("scan.deniedTitle")}
+              <button className="btn" onClick={() => setDeniedOpen(false)}>
+                ✕
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="table-wrap" style={{ maxHeight: 400 }}>
+                <table className="dtable">
+                  <tbody>
+                    {report.denied_paths.map((p) => (
+                      <tr key={p}>
+                        <td>
+                          <span className="path">{p}</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div className="modal-foot">
+              <button className="btn" onClick={() => setDeniedOpen(false)}>
+                {t("detail.close")}
+              </button>
+            </div>
           </div>
         </div>
       )}

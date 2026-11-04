@@ -14,6 +14,16 @@ export function TopStrip({
   const { t } = useI18n();
   return (
     <div className="drive-strip">
+      <div
+        className={
+          "drive-chip" +
+          (onDriveClick ? " clickable" : "") +
+          (activeMount === "all" ? " active" : "")
+        }
+        onClick={() => onDriveClick?.("all")}
+      >
+        <span className="dc-name">{t("scope.all")}</span>
+      </div>
       {drives.map((d) => {
         const pct = d.total_bytes ? (d.used_bytes / d.total_bytes) * 100 : 0;
         return (

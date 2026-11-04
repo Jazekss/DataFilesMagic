@@ -1,5 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  CleanupReport,
+  Leftover,
+  OnlineHit,
+  PortableFound,
+  RelinkItem,
   ColumnPref,
   DashboardData,
   DriveInfo,
@@ -7,6 +12,7 @@ import type {
   PlatformInfo,
   ScanProgress,
   ScanReport,
+  ScanTarget,
 } from "../types";
 import {
   demoAppDataRoots,
@@ -14,6 +20,7 @@ import {
   demoDashboard,
   demoDrives,
   demoReport,
+  demoScanTargets,
   demoStoreApps,
   demoTargets,
 } from "./demo";
@@ -55,18 +62,35 @@ export async function getDefaultTargets(): Promise<string[]> {
   return demoTargets;
 }
 
+/** Structured scan targets grouped by drive (Scan page). */
+export async function getScanTargets(): Promise<ScanTarget[]> {
+  if (isTauri) return invoke("get_scan_targets");
+  return demoScanTargets;
+}
+
 export async function getAppDataRoots(): Promise<string[]> {
   if (isTauri) return invoke("get_appdata_roots");
   return demoAppDataRoots;
 }
 
-export async function startScan(targets: string[]): Promise<string> {
-  if (isTauri) return invoke("start_scan", { targets });
+export async function startScan(
+  targets: string[],
+  merge = false,
+): Promise<string> {
+  if (isTauri) return invoke("start_scan", { targets, merge });
   return Promise.resolve("demo-scan");
 }
 
 export async function cancelScan(): Promise<void> {
   if (isTauri) return invoke("cancel_scan");
+}
+
+export async function pauseScan(): Promise<void> {
+  if (isTauri) return invoke("pause_scan");
+}
+
+export async function resumeScan(): Promise<void> {
+  if (isTauri) return invoke("resume_scan");
 }
 
 export async function getScanStatus(): Promise<ScanProgress | null> {
@@ -94,8 +118,222 @@ export async function listStoreApps(): Promise<InstalledApp[]> {
   return demoStoreApps;
 }
 
+/** Games known to Steam/Epic launchers (name + install dir). */
+export async function listLauncherGames(): Promise<InstalledApp[]> {
+  if (isTauri) return invoke("list_launcher_games");
+  return [];
+}
+
 export async function openPath(path: string): Promise<void> {
   if (isTauri) return invoke("open_path", { path });
+}
+
+export interface DirChild {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size_bytes: number;
+  file_count: number;
+  folder_count: number;
+  modified_at: number;
+}
+
+/**
+ * TreeSize-style on-demand browse: direct children of a folder with
+ * recursive sizes, measured by the backend on a worker thread. Private
+ * folders are refused by the backend itself.
+ */
+export async function listDirChildren(path: string): Promise<DirChild[]> {
+  if (isTauri) return invoke("list_dir_children", { path });
+  return [];
+}
+
+/**
+ * Navigates to the Directory Tree page with `path` as the root. The path
+ * is stashed on `window` first so it survives the page mount.
+ */
+export function openInDirTree(path: string) {
+  (window as unknown as { __dfm_dirtree_root?: string }).__dfm_dirtree_root =
+    path;
+  window.dispatchEvent(new CustomEvent("dfm:dtree", { detail: path }));
+  window.dispatchEvent(new CustomEvent("dfm:navigate", { detail: "dirtree" }));
+}
+
+/** Interactive console user's profile (not the elevated admin one). */
+export async function getPrimaryProfile(): Promise<string> {
+  if (!isTauri) return "";
+  return invoke("get_primary_profile");
+}
+
+/** Runs the app's recorded uninstall command (detached). */
+export async function uninstallApp(uninstallCommand: string): Promise<void> {
+  if (!isTauri) return;
+  return invoke("uninstall_app", { uninstallCommand });
+}
+
+/** Moves a folder to destRoot and leaves a junction at the old path. */
+export interface MovePlan {
+  source: string;
+  dest: string;
+  target_root: string;
+  size_bytes: number;
+  file_count: number;
+  in_use: boolean;
+  processes: string[];
+  has_links: boolean;
+  dest_exists: boolean;
+  same_drive: boolean;
+  dest_free_bytes: number;
+}
+
+export interface MovedItem {
+  original: string;
+  target: string;
+  size_bytes: number;
+  file_count: number;
+  moved_at: number;
+  owner: string;
+  leftover: string;
+  ok: boolean;
+}
+
+/** Dry run of a move: destination, size, in-use check, running programs. */
+export async function getMovePlan(
+  path: string,
+  installLocation?: string | null,
+): Promise<MovePlan> {
+  if (!isTauri) throw new Error("demo mode");
+  return invoke("get_move_plan", { path, installLocation: installLocation ?? null });
+}
+
+/**
+ * Moves a folder to the configured target drive (mirrored structure) and
+ * leaves a junction at the original path.
+ */
+export async function moveFolderLink(
+  path: string,
+  owner?: string | null,
+): Promise<MovedItem> {
+  if (!isTauri) throw new Error("demo mode");
+  return invoke("move_folder_link", { path, owner: owner ?? null });
+}
+
+export async function listMovedItems(): Promise<MovedItem[]> {
+  if (!isTauri) return [];
+  return invoke("list_moved_items");
+}
+
+export async function restoreMovedItem(original: string): Promise<void> {
+  if (!isTauri) return;
+  return invoke("restore_moved_item", { original });
+}
+
+export async function forgetMovedItem(original: string): Promise<void> {
+  if (!isTauri) return;
+  return invoke("forget_moved_item", { original });
+}
+
+export interface ExeIdentity {
+  product_name: string;
+  publisher: string;
+  folder: string;
+}
+
+/** Reads ProductName/CompanyName of a user-picked .exe. */
+export async function identifyExe(path: string): Promise<ExeIdentity> {
+  if (!isTauri) {
+    const name = path.split(/[\\/]/).pop()?.replace(/\.exe$/i, "") ?? path;
+    return { product_name: name, publisher: "", folder: "" };
+  }
+  return invoke("identify_exe", { path });
+}
+
+export interface CommunityInfo {
+  builtin_count: number;
+  downloaded_count: number;
+  downloaded_at: number;
+  downloaded_version: string;
+}
+
+export async function communityRulesInfo(): Promise<CommunityInfo | null> {
+  if (!isTauri) return null;
+  return invoke("community_rules_info");
+}
+
+export async function setCommunityRules(json: string): Promise<number> {
+  if (!isTauri) return 0;
+  return invoke("set_community_rules", { json });
+}
+
+/** Uninstall-registry entries whose targets are gone (leftovers). */
+export async function getRegistryOrphans(): Promise<InstalledApp[]> {
+  if (!isTauri) return [];
+  return invoke("list_registry_orphans");
+}
+
+/** Discovered folders/registry keys belonging to an installed app. */
+export async function getAppRelations(
+  app: import("../types").InstalledApp,
+): Promise<import("../types").AppRelation[]> {
+  if (!isTauri) return [];
+  return invoke("get_app_relations", { app });
+}
+
+/** Recursive size tree for the nested WizTree-style treemap. */
+export interface TreeNode {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size_bytes: number;
+  children: TreeNode[];
+}
+
+/**
+ * One read-only walk returns the whole size tree of `path` (depth/node
+ * capped backend-side). The treemap drills into this without refetching.
+ */
+export async function dirTree(path: string): Promise<TreeNode | null> {
+  if (isTauri) return invoke("dir_tree", { path });
+  return null;
+}
+
+/** Opens (or focuses) the separate resizable Treemap window. */
+export async function openTreemapWindow(): Promise<void> {
+  if (isTauri) return invoke("open_treemap_window");
+}
+
+/** Closes the pop-out Treemap window (inline panel reappears). */
+export async function closeTreemapWindow(): Promise<void> {
+  if (isTauri) return invoke("close_treemap_window");
+}
+
+/** Whether the pop-out Treemap window currently exists. */
+export async function treemapWindowExists(): Promise<boolean> {
+  if (isTauri) return invoke("treemap_window_exists");
+  return false;
+}
+
+export interface CustomLang {
+  id: string;
+  label: string;
+}
+
+/** Community language packs from `<app_data>/langs/*.json`. */
+export async function listCustomLanguages(): Promise<CustomLang[]> {
+  if (isTauri) return invoke("list_custom_languages");
+  return [];
+}
+
+export async function loadCustomLanguage(
+  id: string,
+): Promise<Record<string, string> | null> {
+  if (isTauri) return invoke("load_custom_language", { id });
+  return null;
+}
+
+/** Creates+opens the langs folder and drops an English template there. */
+export async function openLangsFolder(): Promise<void> {
+  if (isTauri) return invoke("open_langs_folder");
 }
 
 export async function openExternal(url: string): Promise<void> {
@@ -191,6 +429,93 @@ export async function removeFolderOverride(path: string): Promise<void> {
   window.localStorage.removeItem(LS_PREFIX + "override." + path.toLowerCase());
 }
 
+export interface CustomAppInput {
+  path: string;
+  name?: string;
+  type: "program" | "game" | "portable";
+  publisher?: string;
+  note?: string;
+  /** Optional known AppData data folder belonging to this app. */
+  appdata_path?: string;
+  /** Optional known Documents data folder belonging to this app. */
+  documents_path?: string;
+}
+
+/**
+ * Registers a user-added app/game/portable root in the `customApps`
+ * setting. Future scans treat its install location as the owner of
+ * matching data folders.
+ */
+export async function registerCustomApp(app: CustomAppInput): Promise<void> {
+  const raw = await getSetting("customApps");
+  const list = raw ? (JSON.parse(raw) as CustomAppInput[]) : [];
+  if (!Array.isArray(list)) return;
+  const i = list.findIndex(
+    (c) => c.path?.toLowerCase() === app.path.toLowerCase(),
+  );
+  if (i >= 0) list[i] = { ...list[i], ...app };
+  else list.push(app);
+  await setSetting("customApps", JSON.stringify(list));
+}
+
+/**
+ * Marks a folder as a portable app/game root: registers it in customApps
+ * (so future scans attribute its data folders to it) and sets an owner
+ * override so the current report updates immediately.
+ */
+export async function markPortableApp(path: string, name: string): Promise<void> {
+  try {
+    await registerCustomApp({ path, name, type: "portable" });
+  } finally {
+    await setFolderOverride(path, name, "app", "");
+  }
+}
+
+export interface FolderIdentity {
+  path: string;
+  product_name: string | null;
+  publisher: string | null;
+  kind: "game" | "app";
+  confidence: number;
+  via: string;
+  /** Most plausible main exe file name, when the folder holds programs. */
+  main_exe: string | null;
+  /** Helper executables found next to the main exe. */
+  aux_exes: string[];
+}
+
+/**
+ * Offline identification of portable/unregistered folders - the backend
+ * reads exe VERSIONINFO, Steam manifests and package.json/uproject files.
+ * Runs in a background worker; no network access.
+ */
+export async function identifyFolders(paths: string[]): Promise<FolderIdentity[]> {
+  if (isTauri) return invoke("identify_folders", { paths });
+  return [];
+}
+
+/**
+ * Registers a folder with its identified metadata (product name,
+ * publisher, game/app kind) and overrides the current report row.
+ */
+export async function markIdentifiedApp(
+  f: { path: string; name: string },
+  id: FolderIdentity | undefined,
+): Promise<void> {
+  const name = id?.product_name || f.name;
+  const type = id?.kind === "game" ? "game" : "portable";
+  try {
+    await registerCustomApp({
+      path: f.path,
+      name,
+      publisher: id?.publisher ?? undefined,
+      type,
+    });
+  } finally {
+    await setFolderOverride(f.path, name, type === "game" ? "game" : "app", "");
+  }
+}
+
 // ---------- helpers ----------
 
 export function fmtBytes(b: number): string {
@@ -206,21 +531,41 @@ export function fmtBytes(b: number): string {
 }
 
 /**
- * Single date/time formatter for the whole app. Uses the system locale
- * without forcing `hour12`, so Windows 24h users get "12.09.2026 17:36"
- * and 12h users get "9/12/2026, 5:36 PM" automatically.
+ * Single date/time formatter for the whole app. Default is the European
+ * 24-hour style `DD/MM/YY HH:mm`; the "12h" setting switches to
+ * `DD/MM/YY h:mm AM/PM`. `fmtDateFull` adds a 4-digit year and seconds
+ * for hover titles.
  */
-const dateFmt = new Intl.DateTimeFormat(undefined, {
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-});
+let hour12 = false;
+
+/** Called by the settings provider whenever `settings.timeFormat` changes. */
+export function setHour12(v: boolean) {
+  hour12 = v;
+}
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+function fmtTime(d: Date, withSeconds: boolean): string {
+  const sec = withSeconds ? `:${pad2(d.getSeconds())}` : "";
+  if (hour12) {
+    const h24 = d.getHours();
+    const h = h24 % 12 || 12;
+    return `${h}:${pad2(d.getMinutes())}${sec} ${h24 < 12 ? "AM" : "PM"}`;
+  }
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}${sec}`;
+}
 
 export function fmtDate(unixSecs: number | null | undefined): string {
   if (!unixSecs) return "-";
-  return dateFmt.format(new Date(unixSecs * 1000));
+  const d = new Date(unixSecs * 1000);
+  const yy = String(d.getFullYear()).slice(-2);
+  return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${yy} ${fmtTime(d, false)}`;
+}
+
+export function fmtDateFull(unixSecs: number | null | undefined): string {
+  if (!unixSecs) return "-";
+  const d = new Date(unixSecs * 1000);
+  return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()} ${fmtTime(d, true)}`;
 }
 
 export function parentOf(path: string): string {
@@ -266,4 +611,70 @@ export function isStructuralFolder(path: string, targets: string[] = []): boolea
     return p.includes("\\appdata\\");
   }
   return true;
+}
+
+/** Built-in publisher database: [name, aliases][]. */
+export async function listBuiltinPublishers(): Promise<[string, string[]][]> {
+  if (!isTauri) return [];
+  return invoke("list_builtin_publishers");
+}
+
+// ---------------------------------------------------------------- uninstall
+
+/** Still installed? (registry entry present / install dir exists). */
+export async function isAppInstalled(app: InstalledApp): Promise<boolean> {
+  if (!isTauri) return false;
+  return invoke("is_app_installed", { app });
+}
+
+/** Folders + registry keys the app left behind. */
+export async function getLeftovers(app: InstalledApp): Promise<Leftover[]> {
+  if (!isTauri) {
+    return [
+      { path: String.raw`C:\Users\demo\AppData\Roaming\ ` .trim() + app.name, kind: "folder", zone: "appdata", source: "name_match", size_bytes: 12_000_000, file_count: 40, strong: true, saves: false, is_link: false, link_target: null },
+      { path: String.raw`C:\Users\demo\Saved Games\ `.trim() + app.name, kind: "folder", zone: "savedgames", source: "name_match", size_bytes: 3_000_000, file_count: 12, strong: true, saves: true, is_link: false, link_target: null },
+      { path: String.raw`HKCU\SOFTWARE\Demo\ `.trim() + app.name, kind: "registry", zone: "registry", source: "name_match", size_bytes: 0, file_count: 0, strong: true, saves: false, is_link: false, link_target: null },
+    ];
+  }
+  return invoke("get_leftovers", { app });
+}
+
+/** Deletes `del` (Recycle Bin / .reg backup) and moves `keep` to keepRoot. */
+export async function cleanupLeftovers(
+  app: InstalledApp,
+  del: Leftover[],
+  keep: Leftover[],
+  keepRoot: string | null,
+): Promise<CleanupReport> {
+  if (!isTauri) {
+    return { deleted: del.map((d) => d.path), kept: keep.map((k) => k.path), keep_folder: keepRoot, reg_backup: null, errors: [] };
+  }
+  return invoke("cleanup_leftovers", { app, delete: del, keep, keepRoot });
+}
+
+// ---------------------------------------------------------------- relink
+
+export async function scanRelink(root?: string): Promise<RelinkItem[]> {
+  if (!isTauri) return [];
+  return invoke("scan_relink", { root: root ?? null });
+}
+
+export async function relinkItems(
+  items: RelinkItem[],
+  replaceExisting: boolean,
+): Promise<{ original: string; ok: boolean; message: string }[]> {
+  if (!isTauri) return [];
+  return invoke("relink_items", { items, replaceExisting });
+}
+
+// ---------------------------------------------------------------- portables
+
+export async function discoverPortables(): Promise<PortableFound[]> {
+  if (!isTauri) return [];
+  return invoke("discover_portables");
+}
+
+export async function onlineIdentify(names: string[]): Promise<OnlineHit[]> {
+  if (!isTauri || names.length === 0) return [];
+  return invoke("online_identify", { names });
 }

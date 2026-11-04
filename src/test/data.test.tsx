@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { I18nProvider } from "../lib/i18n";
-import { fmtDate, isStructuralFolder } from "../lib/api";
+import { fmtDate, fmtDateFull, isStructuralFolder, setHour12 } from "../lib/api";
 import { entryStatus, leftoverKind, folderColumns } from "../lib/columns";
 import { demoFolders } from "../lib/demo";
 import { DataTable } from "../components/DataTable";
@@ -12,16 +12,23 @@ const wrap = (node: React.ReactNode) =>
   render(<I18nProvider lang="en">{node}</I18nProvider>);
 
 describe("fmtDate", () => {
-  it("uses the system locale format (no hardcoded AM/PM)", () => {
-    const ts = 1_757_700_000;
-    const expected = new Intl.DateTimeFormat(undefined, {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(ts * 1000));
-    expect(fmtDate(ts)).toBe(expected);
+  it("formats DD/MM/YY HH:mm in 24h mode and h:mm AM/PM in 12h mode", () => {
+    const ts = 1_757_700_000; // fixed timestamp
+    const d = new Date(ts * 1000);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const date = `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${String(d.getFullYear()).slice(-2)}`;
+
+    setHour12(false);
+    expect(fmtDate(ts)).toBe(`${date} ${pad(d.getHours())}:${pad(d.getMinutes())}`);
+    expect(fmtDateFull(ts)).toContain(`:${pad(d.getSeconds())}`);
+
+    setHour12(true);
+    const h24 = d.getHours();
+    const h = h24 % 12 || 12;
+    expect(fmtDate(ts)).toBe(
+      `${date} ${h}:${pad(d.getMinutes())} ${h24 < 12 ? "AM" : "PM"}`,
+    );
+    setHour12(false);
   });
 });
 

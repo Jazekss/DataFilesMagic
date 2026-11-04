@@ -1,14 +1,19 @@
-use crate::classifier::{classify, is_protected_path};
+use crate::classifier::{classify, is_protected_path, Classification};
 use crate::types::{FileEntry, FolderEntry, InstalledApp, ScanProgress, ScanReport};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Files at or above this size are reported in the "largest files" list.
 pub const LARGE_FILE_MIN_BYTES: u64 = 50 * 1024 * 1024; // 50 MB
 const MAX_FILE_ENTRIES: usize = 2_000;
+/// Container expansion stops producing entries beyond this count.
+const MAX_FOLDER_ENTRIES: usize = 30_000;
+/// A directory with more subdirectories than this is never expanded.
+const MAX_CONTAINER_SUBDIRS: usize = 200;
 
 fn unix_secs(t: SystemTime) -> i64 {
     t.duration_since(UNIX_EPOCH)
@@ -21,6 +26,21 @@ fn file_modified_secs(path: &Path) -> i64 {
         .and_then(|m| m.modified())
         .map(unix_secs)
         .unwrap_or(0)
+}
+
+fn file_created_secs(path: &Path) -> i64 {
+    fs::metadata(path)
+        .and_then(|m| m.created())
+        .map(unix_secs)
+        .unwrap_or(0)
+}
+
+/// Junctions/symlinks read as `is_symlink` - a folder moved to another
+/// drive leaves one behind; the UI marks it instead of counting.
+fn is_link_path(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
 }
 
 fn dir_name(path: &Path) -> String {
@@ -65,25 +85,59 @@ struct WalkStats {
     folders: u64,
 }
 
+/// Blocks while `pause` is set, emitting progress so the UI shows the
+/// paused state. Returns false when the scan was cancelled while paused.
+fn wait_while_paused(
+    pause: &AtomicBool,
+    cancel: &AtomicBool,
+    at: &Path,
+    progress: &(dyn Fn(&Path) + Sync),
+) -> bool {
+    if !pause.load(Ordering::Relaxed) {
+        return !cancel.load(Ordering::Relaxed);
+    }
+    while pause.load(Ordering::Relaxed) {
+        if cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        progress(at);
+        std::thread::sleep(Duration::from_millis(80));
+    }
+    !cancel.load(Ordering::Relaxed)
+}
+
 /// Recursively measures a directory without following symlinks/junctions.
-/// Returns `None` when cancelled mid-walk. Denied subdirectories are
-/// collected into `denied` and skipped.
+/// Private subdirectories are skipped (their contents are never listed or
+/// counted). `respect_protected = false` measures a protected root itself
+/// (the user still wants to see how big e.g. WindowsApps is) without
+/// itemizing its contents. Returns `None` when cancelled mid-walk.
 fn measure_dir(
     root: &Path,
+    private: &HashMap<String, String>,
+    respect_protected: bool,
     cancel: &AtomicBool,
+    pause: &AtomicBool,
     denied: &mut Vec<String>,
-    progress: &mut impl FnMut(&Path),
+    progress: &(dyn Fn(&Path) + Sync),
+    // When set, large files met during the walk are collected here -
+    // merging the "largest files" harvest into the same single pass
+    // instead of walking the subtree twice.
+    large_out: Option<&mut Vec<FileEntry>>,
 ) -> Option<WalkStats> {
     let mut stats = WalkStats {
         size: 0,
         files: 0,
         folders: 0,
     };
+    let mut large = large_out;
     let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
     let mut tick = 0u32;
 
     while let Some(dir) = stack.pop() {
         if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        if !wait_while_paused(pause, cancel, &dir, progress) {
             return None;
         }
         tick = tick.wrapping_add(1);
@@ -107,66 +161,29 @@ fn measure_dir(
                 continue; // never follow links/junctions
             }
             if ft.is_dir() {
-                if is_protected_path(&path) {
-                    // Protected folders are not scanned deep.
+                if (respect_protected && is_protected_path(&path))
+                    || private.contains_key(&path.to_string_lossy().to_lowercase())
+                {
+                    // Protected folders are not scanned deep; private
+                    // folders keep their contents unlisted and uncounted.
                     continue;
                 }
                 stats.folders += 1;
                 stack.push(path);
             } else if ft.is_file() {
                 stats.files += 1;
-                stats.size += entry.metadata().map(|m| m.len()).unwrap_or(0);
-            }
-        }
-    }
-    Some(stats)
-}
-
-/// Collects large files under a root (bounded, for "Largest files").
-fn collect_large_files(
-    root: &Path,
-    cancel: &AtomicBool,
-    denied: &mut Vec<String>,
-    out: &mut Vec<FileEntry>,
-    progress: &mut impl FnMut(&Path),
-) {
-    let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
-    let mut tick = 0u32;
-    while let Some(dir) = stack.pop() {
-        if cancel.load(Ordering::Relaxed) || out.len() >= MAX_FILE_ENTRIES {
-            return;
-        }
-        tick = tick.wrapping_add(1);
-        if tick.is_multiple_of(64) {
-            progress(&dir);
-        }
-        let entries = match fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(_) => {
-                denied.push(dir.to_string_lossy().to_string());
-                continue;
-            }
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let ft = match entry.file_type() {
-                Ok(ft) => ft,
-                Err(_) => continue,
-            };
-            if ft.is_symlink() {
-                continue;
-            }
-            if ft.is_dir() {
-                if is_protected_path(&path) {
-                    continue;
-                }
-                stack.push(path);
-            } else if ft.is_file() {
                 if let Ok(meta) = entry.metadata() {
-                    if meta.len() >= LARGE_FILE_MIN_BYTES {
-                        out.push(file_entry(
+                    let len = meta.len();
+                    stats.size += len;
+                    if len >= LARGE_FILE_MIN_BYTES
+                        && large
+                            .as_ref()
+                            .map(|v| v.len() < MAX_FILE_ENTRIES)
+                            .unwrap_or(false)
+                    {
+                        large.as_mut().unwrap().push(file_entry(
                             &path,
-                            meta.len(),
+                            len,
                             meta.modified().map(unix_secs).unwrap_or(0),
                         ));
                     }
@@ -174,84 +191,634 @@ fn collect_large_files(
             }
         }
     }
+    Some(stats)
+}
+
+/// Mutable state shared by the recursive `process_dir` walker. Shared
+/// collections sit behind Mutex / atomics so several top-level children
+/// of a scan root can be walked by parallel worker threads (a drive scan
+/// is dominated by a few huge subtrees like Windows / Users).
+struct ScanCtx<'a> {
+    cancel: &'a AtomicBool,
+    pause: &'a AtomicBool,
+    private: &'a std::collections::HashMap<String, String>,
+    denied: &'a Mutex<Vec<String>>,
+    folders: &'a Mutex<Vec<FolderEntry>>,
+    files_out: &'a Mutex<Vec<FileEntry>>,
+    seen_paths: &'a Mutex<HashSet<String>>,
+    dirs: &'a AtomicU64,
+    files_seen: &'a AtomicU64,
+    entries: &'a AtomicU64,
+    /// Normalized lowercase install path -> owning app name.
+    app_roots: &'a std::collections::HashMap<String, String>,
+    /// Publisher index - vendor containers under AppData (Adobe,
+    /// Microsoft, Packages) may expand one level, everything else stays
+    /// a leaf so a zone scan lists only the per-app folders.
+    pubs: &'a [crate::publishers::PubEntry],
+    progress: &'a (dyn Fn(&Path) + Sync),
+}
+
+/// Deeper expansion budget for known data zones (AppData, Program Files,
+/// ProgramData, Saved Games, Documents) so a whole-drive scan still reaches
+/// per-app folders like `...\AppData\Local\<App>`.
+fn expand_budget(path: &Path) -> u8 {
+    // Trailing "/" so the zone dir itself (e.g. `...\AppData`) also gets
+    // the deeper budget - otherwise it would stay a blob in a drive scan.
+    let n = format!("{}/", path.to_string_lossy().replace('\\', "/").to_lowercase());
+    if n.contains("/appdata/")
+        || n.contains("/programdata/")
+        || n.contains("/program files")
+        || n.contains("/saved games")
+        || n.contains("/my games")
+        || n.contains("/documents/")
+        || n.contains("/downloads/")
+        || n.contains("/desktop/")
+        || n.contains("/onedrive")
+        || n.contains("/games/")
+        || n.contains("/game/")
+        || n.contains("/portable")
+    {
+        5
+    } else {
+        3
+    }
+}
+
+/// Depth below a data-zone root (`AppData\{Local|LocalLow|Roaming}` or
+/// `ProgramData`): 0 = outside a zone; 1 = a direct zone child (the
+/// per-app folder level); 2 = one level below (product inside a vendor
+/// container); 3+ = deeper internals, folded into the parent.
+fn appdata_zone_depth(path_lower: &str) -> u8 {
+    for zone in [
+        "appdata\\local\\",
+        "appdata\\locallow\\",
+        "appdata\\roaming\\",
+        "programdata\\",
+    ] {
+        if let Some(pos) = path_lower.find(zone) {
+            let rest = path_lower[pos + zone.len()..].trim_end_matches('\\');
+            if rest.is_empty() {
+                return 0;
+            }
+            return rest.split('\\').count() as u8;
+        }
+    }
+    0
+}
+
+/// Marker check on a directory's direct file names: a hit means the folder
+/// is a single app/game dir (has .exe, engine markers, manifests) and must
+/// stay one entry instead of being expanded.
+fn has_app_marker(names: &[String]) -> bool {
+    let has = |s: &str| names.iter().any(|n| n == s);
+    let ends = |s: &str| names.iter().any(|n| n.ends_with(s));
+    has("steam_appid.txt")
+        || has("unityplayer.dll")
+        || ends("_data")
+        || ends(".uproject")
+        || has("app.asar")
+        || has("package.json")
+        || has("tauri.conf.json")
+        || ends(".exe")
+        // A bare .dll alone is not an app-root signal (support dirs are
+        // full of them); it still counts inside identify/markers.
+}
+
+struct Probe {
+    subdirs: Vec<PathBuf>,
+    file_size: u64,
+    file_count: u64,
+    large_files: Vec<(PathBuf, u64, i64)>,
+}
+
+/// Probes a generic directory: returns its direct subdirs plus loose-file
+/// stats when it qualifies as a *container* (unknown type, no app markers,
+/// 1..=MAX_CONTAINER_SUBDIRS subdirs). `None` = treat as a leaf entry.
+fn probe_container(path: &Path, c: &Classification) -> Option<Probe> {
+    if c.detected_type != "unknown" {
+        return None;
+    }
+    let rd = fs::read_dir(path).ok()?;
+    let mut probe = Probe {
+        subdirs: Vec::new(),
+        file_size: 0,
+        file_count: 0,
+        large_files: Vec::new(),
+    };
+    let mut names = Vec::new();
+    for e in rd.flatten() {
+        let ft = match e.file_type() {
+            Ok(ft) => ft,
+            Err(_) => continue,
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        if ft.is_dir() {
+            probe.subdirs.push(e.path());
+            if probe.subdirs.len() > MAX_CONTAINER_SUBDIRS {
+                return None;
+            }
+        } else if ft.is_file() {
+            names.push(e.file_name().to_string_lossy().to_lowercase());
+            if let Ok(m) = e.metadata() {
+                probe.file_size += m.len();
+                probe.file_count += 1;
+                if m.len() >= LARGE_FILE_MIN_BYTES {
+                    probe.large_files.push((
+                        e.path(),
+                        m.len(),
+                        m.modified().map(unix_secs).unwrap_or(0),
+                    ));
+                }
+            }
+        }
+    }
+    if probe.subdirs.is_empty() || has_app_marker(&names) {
+        return None;
+    }
+    Some(probe)
+}
+
+fn push_entry(
+    ctx: &mut ScanCtx,
+    path: &Path,
+    name: String,
+    c: &Classification,
+    s: &WalkStats,
+    note: Option<String>,
+    is_container: bool,
+    owner_source: &'static str,
+) {
+    if ctx.folders.lock().unwrap().len() >= MAX_FOLDER_ENTRIES {
+        return;
+    }
+    if !ctx
+        .seen_paths
+        .lock()
+        .unwrap()
+        .insert(path.to_string_lossy().to_lowercase())
+    {
+        return;
+    }
+    ctx.folders.lock().unwrap().push(FolderEntry {
+        path: path.to_string_lossy().to_string(),
+        name,
+        parent_path: parent_string(path),
+        size_bytes: s.size,
+        file_count: s.files,
+        folder_count: s.folders,
+        modified_at: file_modified_secs(path),
+        detected_type: c.detected_type.clone(),
+        risk: c.risk.as_str().to_string(),
+        owner_app: c.owner_app.clone(),
+        owner_vendor: None,
+        owner_source: c.owner_app.as_ref().map(|_| owner_source.to_string()),
+        confidence: c.confidence,
+        is_ignored: false,
+        note,
+        exists: true,
+        last_verified_at: 0,
+        first_seen_at: None,
+is_new: false,
+        created_at: file_created_secs(path),
+        is_link: is_link_path(path),
+        is_container,
+    });
+    ctx.entries.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Locale resource dirs (`en-us`, `fr-fr`, `zh-tw`, `de`, ...) are pure
+/// per-language blobs - they duplicate hundreds of times under app
+/// folders. Their bytes count toward the parent but they are never
+/// listed or expanded as individual entries.
+fn is_locale_dir_name(name: &str) -> bool {
+    let n = name.trim().to_lowercase();
+    if n.len() == 2 && n.bytes().all(|b| b.is_ascii_lowercase()) {
+        return true;
+    }
+    let parts: Vec<&str> = n.split(|c| c == '-' || c == '_').collect();
+    parts.len() == 2
+        && (2..=3).contains(&parts[0].len())
+        && (2..=4).contains(&parts[1].len())
+        && parts
+            .iter()
+            .all(|p| p.bytes().all(|b| b.is_ascii_lowercase()))
+}
+
+/// Processes one directory: protected/private folders become flag entries;
+/// generic containers are expanded so their children become individual
+/// entries (the container keeps an `is_container` row excluded from byte
+/// sums); everything else is measured and listed as a single entry.
+/// Returns the directory's stats for the parent container, `None` = cancel.
+fn process_dir(path: &Path, depth: u8, ctx: &mut ScanCtx) -> Option<WalkStats> {
+    if ctx.cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    if !wait_while_paused(ctx.pause, ctx.cancel, path, ctx.progress) {
+        return None;
+    }
+    let lower = path.to_string_lossy().to_lowercase();
+    let priv_mode = ctx.private.get(&lower).map(|s| s.as_str());
+    if priv_mode == Some("ignore") {
+        return Some(WalkStats {
+            size: 0,
+            files: 0,
+            folders: 0,
+        });
+    }
+    let name = dir_name(path);
+    let c = classify(path, &name);
+    // Locale resource dirs: measured (bytes roll into the parent) but
+    // never listed or expanded - they are pure noise duplicates.
+    if is_locale_dir_name(&name) {
+        let mut l_denied = Vec::new();
+        let stats = measure_dir(
+            path,
+            ctx.private,
+            true,
+            ctx.cancel,
+            ctx.pause,
+            &mut l_denied,
+            ctx.progress,
+            None,
+        )?;
+        ctx.denied.lock().unwrap().extend(l_denied);
+        ctx.dirs.fetch_add(stats.folders + 1, Ordering::Relaxed);
+        ctx.files_seen.fetch_add(stats.files, Ordering::Relaxed);
+        return Some(stats);
+    }
+    let zero = || WalkStats {
+        size: 0,
+        files: 0,
+        folders: 0,
+    };
+    if priv_mode == Some("noscan") {
+        push_entry(
+            ctx,
+            path,
+            name,
+            &c,
+            &zero(),
+            Some("private - contents not scanned".to_string()),
+            false,
+            "rules",
+        );
+        return Some(zero());
+    }
+    if c.risk.as_str() == "red" {
+        // Protected areas are never itemized, but their real size is
+        // still measured so the user sees what they occupy (e.g. the
+        // WindowsApps or Windows folder totals).
+        let mut l_denied = Vec::new();
+        let stats = measure_dir(
+            path,
+            ctx.private,
+            false,
+            ctx.cancel,
+            ctx.pause,
+            &mut l_denied,
+            ctx.progress,
+            None,
+        )?;
+        ctx.denied.lock().unwrap().extend(l_denied);
+        ctx.dirs.fetch_add(stats.folders + 1, Ordering::Relaxed);
+        ctx.files_seen.fetch_add(stats.files, Ordering::Relaxed);
+        push_entry(
+            ctx,
+            path,
+            name,
+            &c,
+            &stats,
+            Some("protected - contents not listed".to_string()),
+            false,
+            "rules",
+        );
+        return Some(stats);
+    }
+
+    // Known application/game install root (registry, Store, launcher,
+    // user-registered): the directory itself is the unit - measured and
+    // attributed to the app, its contents never itemized.
+    if let Some(app_name) = ctx.app_roots.get(lower.trim_end_matches('\\')) {
+        let mut c = c;
+        c.owner_app = Some(app_name.clone());
+        if c.confidence < 95 {
+            c.confidence = 95;
+        }
+        let mut l_denied = Vec::new();
+        let stats = measure_dir(
+            path,
+            ctx.private,
+            true,
+            ctx.cancel,
+            ctx.pause,
+            &mut l_denied,
+            ctx.progress,
+            None,
+        )?;
+        ctx.denied.lock().unwrap().extend(l_denied);
+        ctx.dirs.fetch_add(stats.folders + 1, Ordering::Relaxed);
+        ctx.files_seen.fetch_add(stats.files, Ordering::Relaxed);
+        push_entry(
+            ctx,
+            path,
+            name,
+            &c,
+            &stats,
+            None,
+            false,
+            "install_location",
+        );
+        return Some(stats);
+    }
+
+    // Container expansion - private folders never expand.
+    // AppData zones (Local/LocalLow/Roaming): their direct children ARE
+    // the per-app folders - always leaf entries. Only vendor containers
+    // (a publisher-named dir like `Adobe`, or `Packages` holding Store
+    // app data) expand, and only to their own children.
+    let zd = appdata_zone_depth(&lower);
+    if zd >= 2 {
+        // Depth 2 = a product inside a vendor container (listed); any
+        // deeper folds into its parent's size without its own row.
+        let mut l_denied = Vec::new();
+        let mut l_files = Vec::new();
+        let stats = measure_dir(
+            path,
+            ctx.private,
+            true,
+            ctx.cancel,
+            ctx.pause,
+            &mut l_denied,
+            ctx.progress,
+            if priv_mode.is_none() {
+                Some(&mut l_files)
+            } else {
+                None
+            },
+        )?;
+        ctx.denied.lock().unwrap().extend(l_denied);
+        ctx.files_out.lock().unwrap().extend(l_files);
+        ctx.dirs.fetch_add(stats.folders + 1, Ordering::Relaxed);
+        ctx.files_seen.fetch_add(stats.files, Ordering::Relaxed);
+        if zd == 2 && (stats.size > 0 || priv_mode.is_some()) {
+            push_entry(ctx, path, name, &c, &stats, None, false, "rules");
+        }
+        return Some(stats);
+    }
+    let zone_child_is_vendor = zd == 1
+        && priv_mode.is_none()
+        && (norm_key(&name) == "packages"
+            || crate::publishers::match_publisher(&name, ctx.pubs).is_some());
+    if zd == 1 && !zone_child_is_vendor {
+        // A per-app folder directly under a zone root: leaf entry.
+        let mut l_denied = Vec::new();
+        let mut l_files = Vec::new();
+        let stats = measure_dir(
+            path,
+            ctx.private,
+            true,
+            ctx.cancel,
+            ctx.pause,
+            &mut l_denied,
+            ctx.progress,
+            if priv_mode.is_none() {
+                Some(&mut l_files)
+            } else {
+                None
+            },
+        )?;
+        ctx.denied.lock().unwrap().extend(l_denied);
+        ctx.files_out.lock().unwrap().extend(l_files);
+        ctx.dirs.fetch_add(stats.folders + 1, Ordering::Relaxed);
+        ctx.files_seen.fetch_add(stats.files, Ordering::Relaxed);
+        if stats.size > 0 || priv_mode.is_some() {
+            push_entry(ctx, path, name, &c, &stats, None, false, "rules");
+        }
+        return Some(stats);
+    }
+
+    if priv_mode.is_none()
+        && depth < expand_budget(path)
+        && ctx.folders.lock().unwrap().len() < MAX_FOLDER_ENTRIES
+    {
+        if let Some(probe) = probe_container(path, &c) {
+            let mut acc = WalkStats {
+                size: probe.file_size,
+                files: probe.file_count,
+                folders: 0,
+            };
+            ctx.files_seen
+                .fetch_add(probe.file_count, Ordering::Relaxed);
+            {
+                let mut files = ctx.files_out.lock().unwrap();
+                for (p, len, mtime) in probe.large_files {
+                    files.push(file_entry(&p, len, mtime));
+                }
+            }
+            for sub in probe.subdirs {
+                match process_dir(&sub, depth + 1, ctx) {
+                    Some(s) => {
+                        acc.size += s.size;
+                        acc.files += s.files;
+                        acc.folders += s.folders + 1;
+                    }
+                    None => return None,
+                }
+            }
+            ctx.dirs.fetch_add(1, Ordering::Relaxed);
+            push_entry(
+                ctx,
+                path,
+                name,
+                &c,
+                &acc,
+                Some("container - children listed".to_string()),
+                true,
+                "rules",
+            );
+            return Some(acc);
+        }
+    }
+
+    // Leaf entry: measure the whole subtree once, collecting large files
+    // in the same walk (used to be a second full traversal).
+    let mut l_denied = Vec::new();
+    let mut l_files = Vec::new();
+    let stats = measure_dir(
+        path,
+        ctx.private,
+        true,
+        ctx.cancel,
+        ctx.pause,
+        &mut l_denied,
+        ctx.progress,
+        // "count" mode shows the size but must not list file contents.
+        if priv_mode.is_none() {
+            Some(&mut l_files)
+        } else {
+            None
+        },
+    )?;
+    ctx.denied.lock().unwrap().extend(l_denied);
+    ctx.files_out.lock().unwrap().extend(l_files);
+    ctx.dirs.fetch_add(stats.folders + 1, Ordering::Relaxed);
+    ctx.files_seen.fetch_add(stats.files, Ordering::Relaxed);
+    // Noise filter: empty folders and small unidentified leftovers
+    // (per-user shell dirs, stray x86 shells, etc.) are never listed -
+    // their bytes still count toward the parent container's total.
+    // Data zones keep every non-empty folder (ownership view needs them).
+    const MIN_LEAF_BYTES: u64 = 10 * 1024 * 1024; // 10 MB
+    let in_data_zone = {
+        let p = format!("{}/", lower.replace('\\', "/"));
+        p.contains("/appdata/")
+            || p.contains("/programdata/")
+            || p.contains("/documents/")
+            || p.contains("/saved games/")
+    };
+    let listable = stats.size > 0
+        && (stats.size >= MIN_LEAF_BYTES
+            || c.detected_type != "unknown"
+            || in_data_zone
+            || priv_mode.is_some());
+    if listable {
+        push_entry(ctx, path, name, &c, &stats, None, false, "rules");
+    }
+    Some(stats)
 }
 
 /// Scans one level deep inside each target root: every direct child
 /// directory becomes a `FolderEntry` with its recursive size, and large
-/// files anywhere under the target are collected.
+/// files anywhere under the target are collected. Generic container
+/// folders (e.g. `Program Files\Adobe`, `Games`) are expanded so their
+/// children get individual entries.
 ///
 /// This is read-only: nothing is created, moved, or deleted.
+/// `app_roots` maps normalized lowercase install paths to app names -
+/// those directories are treated as single app/game units (measured and
+/// attributed, contents never itemized).
 pub fn run_scan(
     targets: &[String],
     private: &std::collections::HashMap<String, String>,
+    app_roots: &std::collections::HashMap<String, String>,
+    pubs: &[crate::publishers::PubEntry],
     cancel: &AtomicBool,
-    mut on_progress: impl FnMut(ScanProgress),
+    pause: &AtomicBool,
+    on_progress: impl FnMut(ScanProgress) + Send,
 ) -> ScanReport {
     let scan_id = format!("scan-{}", unix_secs(SystemTime::now()));
     let started = unix_secs(SystemTime::now());
+    // Drop targets nested inside another selected target - scanning
+    // "C:\" already covers "C:\Users\x\Documents". Original strings are
+    // kept (a trailing backslash on a drive root is significant).
+    let norm = |s: &str| s.trim_end_matches(['\\', '/']).to_lowercase();
+    let mut roots: Vec<String> = targets.to_vec();
+    roots.sort_by_key(|t| norm(t));
+    roots.dedup_by(|a, b| norm(a) == norm(b));
+    let rootset: Vec<String> = roots.iter().map(|r| norm(r)).collect();
+    let targets: Vec<String> = roots
+        .iter()
+        .enumerate()
+        .filter(|(i, t)| {
+            let tl = norm(t);
+            !rootset.iter().enumerate().any(|(j, o)| {
+                *i != j && tl.len() > o.len() && tl.starts_with(&format!("{}\\", o))
+            })
+        })
+        .map(|(_, t)| t.clone())
+        .collect();
     let mut report = ScanReport {
         scan_id: scan_id.clone(),
         started_at: started,
-        targets: targets.to_vec(),
+        targets: targets.clone(),
         ..Default::default()
     };
-    let mut denied: Vec<String> = Vec::new();
-    let mut dirs_scanned_live: u64 = 0;
-    let mut files_seen_live: u64 = 0;
-    let mut last_emit = Instant::now() - Duration::from_millis(500);
-    let mut seen_paths: HashSet<String> = HashSet::new();
+    let denied: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let folders_out: Mutex<Vec<FolderEntry>> = Mutex::new(Vec::new());
+    let files_collected: Mutex<Vec<FileEntry>> = Mutex::new(Vec::new());
+    let dirs_scanned_live = AtomicU64::new(0);
+    let files_seen_live = AtomicU64::new(0);
+    let entries_found = AtomicU64::new(0);
+    let seen_paths: Mutex<HashSet<String>> = Mutex::new(HashSet::new());
+    let on_progress = Mutex::new(on_progress);
+    let last_emit = Mutex::new(Instant::now() - Duration::from_millis(500));
 
-    let mut progress = |path: &Path, dirs: u64, files: u64, entries: u64| {
-        if last_emit.elapsed() >= Duration::from_millis(120) {
-            last_emit = Instant::now();
-            on_progress(ScanProgress {
-                scan_id: scan_id.clone(),
-                current_path: path.to_string_lossy().to_string(),
-                dirs_scanned: dirs,
-                files_seen: files,
-                entries_found: entries,
-                done: false,
-                cancelled: false,
-            });
+    let progress = |path: &Path| {
+        // While paused emit without throttling so the UI state updates.
+        let paused = pause.load(Ordering::Relaxed);
+        let mut le = match last_emit.lock() {
+            Ok(l) => l,
+            Err(_) => return,
+        };
+        if le.elapsed() >= Duration::from_millis(120) || paused {
+            *le = Instant::now();
+            drop(le);
+            if let Ok(mut f) = on_progress.lock() {
+                f(ScanProgress {
+                    scan_id: scan_id.clone(),
+                    current_path: path.to_string_lossy().to_string(),
+                    dirs_scanned: dirs_scanned_live.load(Ordering::Relaxed),
+                    files_seen: files_seen_live.load(Ordering::Relaxed),
+                    entries_found: entries_found.load(Ordering::Relaxed),
+                    done: false,
+                    cancelled: false,
+                    paused,
+                });
+            }
         }
     };
 
-    'outer: for target in targets {
+    'outer: for target in &targets {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
         let root = PathBuf::from(target);
         if !root.exists() {
-            denied.push(format!("{} (not found)", target));
+            denied
+                .lock()
+                .unwrap()
+                .push(format!("{} (not found)", target));
             continue;
         }
         if is_protected_path(&root) {
             let name = dir_name(&root);
             let c = classify(&root, &name);
-            report.folders.push(FolderEntry {
-                path: root.to_string_lossy().to_string(),
+            let zero = WalkStats {
+                size: 0,
+                files: 0,
+                folders: 0,
+            };
+            let mut ctx = ScanCtx {
+                cancel,
+                pause,
+                private,
+                denied: &denied,
+                folders: &folders_out,
+                files_out: &files_collected,
+                seen_paths: &seen_paths,
+                dirs: &dirs_scanned_live,
+                files_seen: &files_seen_live,
+                entries: &entries_found,
+                app_roots,
+                pubs,
+                progress: &progress,
+            };
+            push_entry(
+                &mut ctx,
+                &root,
                 name,
-                parent_path: parent_string(&root),
-                size_bytes: 0,
-                file_count: 0,
-                folder_count: 0,
-                modified_at: file_modified_secs(&root),
-                detected_type: c.detected_type,
-                risk: c.risk.as_str().to_string(),
-                owner_app: c.owner_app.clone(),
-                owner_source: c.owner_app.as_ref().map(|_| "rules".to_string()),
-                confidence: c.confidence,
-                is_ignored: false,
-                note: Some("protected - deep scan skipped".to_string()),
-                exists: true,
-                last_verified_at: 0,
-                first_seen_at: None,
-            });
+                &c,
+                &zero,
+                Some("protected - deep scan skipped".to_string()),
+                false,
+                "rules",
+            );
             continue;
         }
         if root.is_file() {
             if let Ok(meta) = root.metadata() {
-                report.files.push(file_entry(
+                files_collected.lock().unwrap().push(file_entry(
                     &root,
                     meta.len(),
                     meta.modified().map(unix_secs).unwrap_or(0),
@@ -264,15 +831,18 @@ pub fn run_scan(
         let children = match fs::read_dir(&root) {
             Ok(c) => c,
             Err(_) => {
-                denied.push(root.to_string_lossy().to_string());
+                denied
+                    .lock()
+                    .unwrap()
+                    .push(root.to_string_lossy().to_string());
                 continue;
             }
         };
 
+        // Split children into dir paths (processed in parallel) and
+        // loose files (handled right here - they are cheap metadata).
+        let mut dir_children: Vec<PathBuf> = Vec::new();
         for child in children.flatten() {
-            if cancel.load(Ordering::Relaxed) {
-                break 'outer;
-            }
             let path = child.path();
             let ft = match child.file_type() {
                 Ok(ft) => ft,
@@ -282,10 +852,10 @@ pub fn run_scan(
                 continue;
             }
             if ft.is_file() {
-                files_seen_live += 1;
+                files_seen_live.fetch_add(1, Ordering::Relaxed);
                 if let Ok(meta) = child.metadata() {
                     if meta.len() >= LARGE_FILE_MIN_BYTES {
-                        report.files.push(file_entry(
+                        files_collected.lock().unwrap().push(file_entry(
                             &path,
                             meta.len(),
                             meta.modified().map(unix_secs).unwrap_or(0),
@@ -294,116 +864,65 @@ pub fn run_scan(
                 }
                 continue;
             }
-            if !ft.is_dir() {
-                continue;
+            if ft.is_dir() {
+                dir_children.push(path);
             }
+        }
 
-            // User-flagged private folders: "ignore" drops them entirely,
-            // "noscan" lists the folder but never looks inside, "count"
-            // still measures it (children are never listed as entries).
-            let priv_mode = private.get(&path.to_string_lossy().to_lowercase());
-            if priv_mode.is_some_and(|m| m == "ignore") {
-                continue;
+        // Process child dirs in parallel waves - a whole-drive scan is
+        // dominated by a handful of huge subtrees (Windows, Users,
+        // Program Files); measuring them sequentially was the scan's
+        // main wall-clock cost.
+        const WORKERS: usize = 6;
+        let mut i = 0;
+        while i < dir_children.len() {
+            if cancel.load(Ordering::Relaxed) {
+                break 'outer;
             }
-            let priv_noscan = priv_mode.is_some_and(|m| m == "noscan");
-
-            let name = dir_name(&path);
-            let c = classify(&path, &name);
-            let protected = c.risk.as_str() == "red";
-            let mut progress_cb = |p: &Path| {
-                progress(
-                    p,
-                    dirs_scanned_live,
-                    files_seen_live,
-                    report.folders.len() as u64,
-                )
-            };
-            let stats = if protected || priv_noscan {
-                // RED/private: record the folder but do not descend.
-                None
-            } else {
-                measure_dir(&path, cancel, &mut denied, &mut |p| progress_cb(p))
-            };
-            match stats {
-                Some(s) => {
-                    dirs_scanned_live += s.folders + 1;
-                    files_seen_live += s.files;
-                    if seen_paths.insert(path.to_string_lossy().to_lowercase()) {
-                        report.folders.push(FolderEntry {
-                            path: path.to_string_lossy().to_string(),
-                            name,
-                            parent_path: parent_string(&path),
-                            size_bytes: s.size,
-                            file_count: s.files,
-                            folder_count: s.folders,
-                            modified_at: file_modified_secs(&path),
-                            detected_type: c.detected_type,
-                            risk: c.risk.as_str().to_string(),
-                            owner_app: c.owner_app.clone(),
-                            owner_source: c.owner_app.as_ref().map(|_| "rules".to_string()),
-                            confidence: c.confidence,
-                            is_ignored: false,
-                            note: None,
-                            exists: true,
-                            last_verified_at: 0,
-                            first_seen_at: None,
-                        });
-                    }
-                }
-                None => {
-                    if protected || priv_noscan {
-                        if seen_paths.insert(path.to_string_lossy().to_lowercase()) {
-                            report.folders.push(FolderEntry {
-                                path: path.to_string_lossy().to_string(),
-                                name,
-                                parent_path: parent_string(&path),
-                                size_bytes: 0,
-                                file_count: 0,
-                                folder_count: 0,
-                                modified_at: file_modified_secs(&path),
-                                detected_type: c.detected_type,
-                                risk: c.risk.as_str().to_string(),
-                                owner_app: c.owner_app.clone(),
-                                owner_source: c.owner_app.as_ref().map(|_| "rules".to_string()),
-                                confidence: c.confidence,
-                                is_ignored: false,
-                                note: Some(if priv_noscan {
-                                    "private - contents not scanned".to_string()
-                                } else {
-                                    "protected - deep scan skipped".to_string()
-                                }),
-                                exists: true,
-                                last_verified_at: 0,
-                                first_seen_at: None,
-                            });
-                        }
-                    } else {
-                        // cancelled mid-measure
-                        break 'outer;
-                    }
-                }
+            let chunk = &dir_children[i..(i + WORKERS).min(dir_children.len())];
+            let results: Vec<Option<WalkStats>> = std::thread::scope(|s| {
+                let handles: Vec<_> = chunk
+                    .iter()
+                    .map(|p| {
+                        s.spawn(|| {
+                            let mut ctx = ScanCtx {
+                                cancel,
+                                pause,
+                                private,
+                                denied: &denied,
+                                folders: &folders_out,
+                                files_out: &files_collected,
+                                seen_paths: &seen_paths,
+                                dirs: &dirs_scanned_live,
+                                files_seen: &files_seen_live,
+                                entries: &entries_found,
+                                app_roots,
+                                pubs,
+                                progress: &progress,
+                            };
+                            process_dir(p, 1, &mut ctx)
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| h.join().unwrap_or(None))
+                    .collect()
+            });
+            if results.iter().any(|r| r.is_none()) {
+                break 'outer;
             }
-            // Also sweep large files one level inside the child to catch
-            // items like <child>/subdir/big.iso cheaply. Private folders in
-            // "noscan"/"ignore" mode never get swept.
-            if priv_mode.is_none() || priv_mode.is_some_and(|m| m == "count") {
-                collect_large_files(&path, cancel, &mut denied, &mut report.files, &mut |p| {
-                    progress(
-                        p,
-                        dirs_scanned_live,
-                        files_seen_live,
-                        report.folders.len() as u64,
-                    )
-                });
-            }
+            i += WORKERS;
         }
     }
 
+    report.folders = folders_out.into_inner().unwrap();
+    report.files = files_collected.into_inner().unwrap();
     report.cancelled = cancel.load(Ordering::Relaxed);
     report.finished_at = unix_secs(SystemTime::now());
-    report.denied_paths = denied;
-    report.dirs_scanned = dirs_scanned_live;
-    report.files_seen = files_seen_live;
+    report.denied_paths = denied.into_inner().unwrap();
+    report.dirs_scanned = dirs_scanned_live.load(Ordering::Relaxed);
+    report.files_seen = files_seen_live.load(Ordering::Relaxed);
     for f in &mut report.folders {
         f.last_verified_at = report.finished_at;
     }
@@ -420,6 +939,22 @@ pub fn run_scan(
     report
 }
 
+/// Pre-normalised view of one installed app so `find_owner` does not
+/// rebuild lowercase/stripped strings for every folder × app pair.
+struct OwnerIdx<'a> {
+    app: &'a InstalledApp,
+    norm_name: String,
+    norm_publisher: Option<String>,
+    norm_loc: Option<String>,
+}
+
+fn norm_key(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
 /// Matches scanned folders to installed applications (confidence in
 /// parentheses):
 ///
@@ -432,17 +967,22 @@ pub fn run_scan(
 fn find_owner<'a>(
     path: &str,
     name: &str,
-    apps: &'a [InstalledApp],
+    idx: &'a [OwnerIdx<'a>],
+    pubs: &[crate::publishers::PubEntry],
 ) -> Option<(&'a InstalledApp, u8, &'static str)> {
     let pl = path.to_lowercase().replace('/', "\\");
-    for a in apps {
-        if let Some(loc) = &a.install_location {
-            let ll = loc.trim_end_matches('\\').to_lowercase();
-            if ll.len() > 3 && (pl == ll || pl.starts_with(&format!("{}\\", ll))) {
+    for e in idx {
+        if let Some(ll) = &e.norm_loc {
+            if ll.len() > 3
+                && (pl == *ll
+                    || (pl.len() > ll.len()
+                        && pl.starts_with(ll)
+                        && pl.as_bytes()[ll.len()] == b'\\'))
+            {
                 return Some((
-                    a,
+                    e.app,
                     95,
-                    if a.kind == "store" {
+                    if e.app.kind == "store" {
                         "store"
                     } else {
                         "install_location"
@@ -451,22 +991,28 @@ fn find_owner<'a>(
             }
         }
     }
-    let norm = |s: &str| -> String {
-        s.to_lowercase()
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .collect()
-    };
-    let nn = norm(name);
+    let nn = norm_key(name);
     if nn.len() < 3 {
         return None;
     }
-    for a in apps {
-        if norm(&a.name) == nn {
+    // Parent directory name match: `Microsoft GameInput\x86` inherits the
+    // owner of "Microsoft GameInput" without needing its own marker.
+    if let Some(parent) = pl.rsplit('\\').nth(1) {
+        let pnn = norm_key(parent);
+        if pnn.len() >= 4 && pnn != nn {
+            for e in idx {
+                if e.norm_name == pnn {
+                    return Some((e.app, 80, "parent_name"));
+                }
+            }
+        }
+    }
+    for e in idx {
+        if e.norm_name == nn {
             return Some((
-                a,
+                e.app,
                 85,
-                if a.kind == "store" {
+                if e.app.kind == "store" {
                     "store"
                 } else {
                     "registry_name"
@@ -474,26 +1020,32 @@ fn find_owner<'a>(
             ));
         }
     }
-    for a in apps {
-        if let Some(p) = &a.publisher {
-            if norm(p) == nn && nn.len() >= 4 {
-                return Some((a, 70, "publisher"));
+    for e in idx {
+        if let Some(pn) = &e.norm_publisher {
+            if *pn == nn && nn.len() >= 4 {
+                return Some((e.app, 70, "publisher"));
             }
         }
     }
     if nn.len() >= 4 {
-        for a in apps {
-            let an = norm(&a.name);
-            if an.len() >= 4 && (nn.contains(&an) || an.contains(&nn)) {
-                return Some((
-                    a,
-                    60,
-                    if a.kind == "store" {
-                        "store"
-                    } else {
-                        "registry_name_fuzzy"
-                    },
-                ));
+        // A folder literally named after a vendor ("Adobe", "Microsoft")
+        // belongs to the publisher, not to a random product containing
+        // the word - the publisher_db tier claims it instead.
+        let nn_is_vendor = pubs.iter().any(|e| e.norm_alias == nn);
+        if !nn_is_vendor {
+            for e in idx {
+                let an = &e.norm_name;
+                if an.len() >= 4 && (nn.contains(an) || an.contains(&nn)) {
+                    return Some((
+                        e.app,
+                        60,
+                        if e.app.kind == "store" {
+                            "store"
+                        } else {
+                            "registry_name_fuzzy"
+                        },
+                    ));
+                }
             }
         }
     }
@@ -540,7 +1092,25 @@ fn detect_markers(path: &str, name: &str) -> Option<(&'static str, String, u8, &
         return Some(("app_data", name.to_string(), 65, "electron"));
     }
     if ends(".exe") {
-        return Some(("portable_app", name.to_string(), 55, "portable"));
+        // A folder holding only helper executables (crashreporter.exe,
+        // unins000.exe, updater.exe, anticheat stubs...) is a component
+        // dir, not an installable product - the main-exe heuristic must
+        // find a plausible entry point before we call it portable.
+        let Some(pick) = crate::identify::pick_main_exe(p) else {
+            return None;
+        };
+        // Prefer the exe's ProductName over the folder name - it is the
+        // real product title and matches the installed-apps list better.
+        let owner = crate::identify::version_info(&pick.path)
+            .map(|(prod, _)| prod)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| name.to_string());
+        let l = path.to_lowercase().replace('/', "\\");
+        let gameish = crate::gamedetect::path_looks_gameish(&l)
+            || l.contains("\\my games\\")
+            || crate::gamedetect::dir_game_score(p) >= 50;
+        let dtype = if gameish { "portable_game" } else { "portable_app" };
+        return Some((dtype, owner, 60, "portable"));
     }
     None
 }
@@ -548,12 +1118,30 @@ fn detect_markers(path: &str, name: &str) -> Option<(&'static str, String, u8, &
 /// Fills `owner_app`/`owner_source` for unowned entries using the
 /// installed-apps list plus folder marker detection. Never touches RED.
 /// Runs post-scan on real Windows only; mock/demo data is already owned.
-pub fn enrich_owners(report: &mut ScanReport, apps: &[InstalledApp]) {
+/// `pubs` is the known-publisher index (built-in + user additions) used
+/// as the last-resort owner label.
+pub fn enrich_owners(
+    report: &mut ScanReport,
+    apps: &[InstalledApp],
+    pubs: &[crate::publishers::PubEntry],
+) {
+    let idx: Vec<OwnerIdx> = apps
+        .iter()
+        .map(|a| OwnerIdx {
+            app: a,
+            norm_name: norm_key(&a.name),
+            norm_publisher: a.publisher.as_deref().map(norm_key),
+            norm_loc: a
+                .install_location
+                .as_deref()
+                .map(|l| l.trim_end_matches('\\').to_lowercase().replace('/', "\\")),
+        })
+        .collect();
     for f in report.folders.iter_mut() {
         if f.owner_app.is_some() || f.risk == "red" {
             continue;
         }
-        if let Some((app, conf, source)) = find_owner(&f.path, &f.name, apps) {
+        if let Some((app, conf, source)) = find_owner(&f.path, &f.name, &idx, pubs) {
             f.owner_app = Some(app.name.clone());
             f.owner_source = Some(source.to_string());
             if f.confidence < conf {
@@ -573,9 +1161,510 @@ pub fn enrich_owners(report: &mut ScanReport, apps: &[InstalledApp]) {
             if f.detected_type == "unknown" {
                 f.detected_type = dtype.to_string();
             }
+            continue;
+        }
+        // Last resort: exe/dll VERSIONINFO inside the folder itself.
+        // ProductName is matched against known apps; CompanyName alone
+        // still tells who the data belongs to (e.g. "Microsoft").
+        if let Some((owner, conf, source)) = version_owner(&f.path, &idx) {
+            f.owner_app = Some(owner);
+            f.owner_source = Some(source.to_string());
+            if f.confidence < conf {
+                f.confidence = conf;
+            }
+            if f.detected_type == "unknown" {
+                f.detected_type = "app_data".to_string();
+            }
+            continue;
+        }
+        // Final fallback: known-publisher database (Microsoft, Adobe,
+        // Autodesk, ...). Groups vendor folders under their canonical
+        // publisher name even when nothing else identified them. The
+        // parent directory name is checked too (e.g. "CameraRaw" under
+        // `ProgramData\Adobe`).
+        if let Some((name, conf)) = crate::publishers::match_publisher(&f.name, pubs)
+            .or_else(|| {
+                let parent = f
+                    .parent_path
+                    .rsplit(['\\', '/'])
+                    .next()
+                    .unwrap_or("");
+                crate::publishers::match_publisher(parent, pubs)
+                    .map(|(n, c)| (n, c.saturating_sub(10)))
+            })
+        {
+            f.owner_app = Some(name);
+            f.owner_source = Some("publisher_db".to_string());
+            if f.confidence < conf {
+                f.confidence = conf;
+            }
+            if f.detected_type == "unknown" {
+                f.detected_type = "app_data".to_string();
+            }
+        }
+        // Shared uninstaller caches (InstallShield GUID dirs, WiX/Burn
+        // Package Cache) keep their owner attribution - it is needed for
+        // after-uninstall leftover cleanup - but they are installer
+        // support data, not app data folders.
+        if is_installer_helper_path(&f.path) {
+            f.detected_type = "installer_data".to_string();
+        }
+    }
+    // Vendor grouping: "NVIDIA App", "NVIDIA FrameView SDK", "NVIDIA
+    // Corporation" all roll up under the canonical "NVIDIA" group, same
+    // for every known publisher in the database. Unknown owners keep
+    // None and group under their app name.
+    for f in report.folders.iter_mut() {
+        if let Some(owner) = f.owner_app.clone() {
+            if let Some((vendor, _)) = crate::publishers::match_publisher(&owner, pubs)
+            {
+                f.owner_vendor = Some(vendor);
+            }
         }
     }
 }
+
+/// `{GUID}`-style folders inside shared uninstaller caches: InstallShield
+/// Installation Information, WiX/Burn Package Cache. These hold the
+/// setup/uninstall payload of whatever app installed them - attributed to
+/// that app but not "data folders" in the user's sense.
+fn is_installer_helper_path(path: &str) -> bool {
+    let l = path.to_lowercase().replace('/', "\\");
+    l.contains("\\installshield installation information")
+        || l.contains("\\package cache\\")
+        || l.starts_with("c:\\windows\\installer")
+}
+
+/// Reads VERSIONINFO of up to 6 exe/dll files directly inside a folder
+/// and turns ProductName into an app match, or falls back to
+/// CompanyName as the owner label.
+fn version_owner<'a>(path: &str, idx: &[OwnerIdx<'a>]) -> Option<(String, u8, &'static str)> {
+    let rd = fs::read_dir(path).ok()?;
+    let mut bins: Vec<PathBuf> = Vec::new();
+    for e in rd.flatten().take(80) {
+        let n = e.file_name().to_string_lossy().to_lowercase();
+        if n.ends_with(".exe") || n.ends_with(".dll") {
+            bins.push(e.path());
+            if bins.len() >= 6 {
+                break;
+            }
+        }
+    }
+    if bins.is_empty() {
+        return None;
+    }
+    let mut company: Option<String> = None;
+    for b in &bins {
+        let Some((prod, comp)) = crate::identify::version_info(b) else {
+            continue;
+        };
+        if company.is_none() && !comp.is_empty() {
+            company = Some(comp);
+        }
+        let pn = norm_key(&prod);
+        if pn.len() < 4 {
+            continue;
+        }
+        for e in idx {
+            if e.norm_name == pn {
+                return Some((e.app.name.clone(), 85, "version_info"));
+            }
+        }
+        for e in idx {
+            if e.norm_name.len() >= 4 && (pn.contains(&e.norm_name) || e.norm_name.contains(&pn)) {
+                return Some((e.app.name.clone(), 60, "version_info_fuzzy"));
+            }
+        }
+    }
+    company.map(|c| (c, 40, "version_info_company"))
+}
+/// One directory entry in an on-demand browse listing (TreeSize-style).
+#[derive(serde::Serialize)]
+pub struct DirChild {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size_bytes: u64,
+    pub file_count: u64,
+    pub folder_count: u64,
+    pub modified_at: i64,
+}
+
+/// On-demand directory browse: direct children of `path`, subdirectories
+/// measured recursively (same read-only walk as the scanner). Symlinks and
+/// private children are skipped; private entries inside a measured child
+/// are excluded from its size too.
+///
+/// Directories are measured on up to 8 worker threads in parallel - a
+/// drive root like `C:\` holds several huge children (Windows, Users,
+/// Program Files) and sequential measurement feels like a hang.
+/// `on_dir` fires before each subdirectory measurement starts so the UI
+/// can show "measuring X" instead of looking frozen.
+pub fn list_children(
+    path: &Path,
+    private: &HashMap<String, String>,
+    on_dir: &(dyn Fn(&Path) + Sync),
+) -> Vec<DirChild> {
+    let rd = match fs::read_dir(path) {
+        Ok(r) => r,
+        Err(_) => return Vec::new(),
+    };
+    let mut dirs: Vec<(String, PathBuf, i64)> = Vec::new();
+    let mut files: Vec<DirChild> = Vec::new();
+    for e in rd.flatten() {
+        let ft = match e.file_type() {
+            Ok(ft) => ft,
+            Err(_) => continue,
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        let p = e.path();
+        let lower = p.to_string_lossy().to_lowercase();
+        if private.contains_key(&lower) {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().to_string();
+        let modified = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .map(unix_secs)
+            .unwrap_or(0);
+        if ft.is_dir() {
+            dirs.push((name, p, modified));
+        } else if ft.is_file() {
+            files.push(DirChild {
+                name,
+                path: p.to_string_lossy().to_string(),
+                is_dir: false,
+                size_bytes: e.metadata().map(|m| m.len()).unwrap_or(0),
+                file_count: 1,
+                folder_count: 0,
+                modified_at: modified,
+            });
+        }
+    }
+    // Measure directories in parallel waves of 8 workers.
+    const WORKERS: usize = 8;
+    let cancel = AtomicBool::new(false);
+    let pause = AtomicBool::new(false);
+    let mut out: Vec<DirChild> = Vec::with_capacity(dirs.len() + files.len());
+    let mut i = 0;
+    while i < dirs.len() {
+        let chunk = &dirs[i..(i + WORKERS).min(dirs.len())];
+        let measured: Vec<Option<DirChild>> = std::thread::scope(|s| {
+            let handles: Vec<_> = chunk
+                .iter()
+                .map(|(name, p, modified)| {
+                    s.spawn(|| {
+                        on_dir(p);
+                        let mut denied = Vec::new();
+                        measure_dir(
+                            p,
+                            private,
+                            true,
+                            &cancel,
+                            &pause,
+                            &mut denied,
+                            &|_: &Path| {},
+                            None,
+                        )
+                        .map(|s| DirChild {
+                            name: name.clone(),
+                            path: p.to_string_lossy().to_string(),
+                            is_dir: true,
+                            size_bytes: s.size,
+                            file_count: s.files,
+                            folder_count: s.folders,
+                            modified_at: *modified,
+                        })
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().ok().flatten())
+                .collect()
+        });
+        out.extend(measured.into_iter().flatten());
+        i += WORKERS;
+    }
+    out.extend(files);
+    out.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    out
+}
+
+/// Recursive size tree for the WizTree-style treemap: one read-only walk
+/// produces every descendant's size at once, so drilling into blocks
+/// never needs a second measure.
+#[derive(serde::Serialize)]
+pub struct TreeNode {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size_bytes: u64,
+    pub children: Vec<TreeNode>,
+}
+
+const TREE_MAX_DEPTH: usize = 12;
+const TREE_MAX_NODES: usize = 8000;
+const TREE_CHILD_CAP: usize = 48;
+/// Files smaller than this never become individual treemap blocks - they
+/// are just counted into the parent dir's total.
+const TREE_MIN_FILE: u64 = 64 * 1024;
+
+/// One recursive pass over `root` building a `TreeNode` hierarchy.
+/// Caps: depth 12, ~8000 nodes total, 48 children per dir (the tail is
+/// merged into a "…" node so the total stays exact). When the node
+/// budget runs out the remaining subtree is still measured - just not
+/// itemized. Top-level children are walked in parallel waves of 8 (a
+/// drive root like C:\ has several huge subtrees). `on_dir` is throttled
+/// to every 64th directory.
+pub fn measure_tree(
+    root: &Path,
+    private: &HashMap<String, String>,
+    on_dir: &(dyn Fn(&Path) + Sync),
+) -> TreeNode {
+    let budget = AtomicUsize::new(TREE_MAX_NODES);
+    let tick = AtomicU64::new(0);
+    let mut node = TreeNode {
+        name: root
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| root.to_string_lossy().to_string()),
+        path: root.to_string_lossy().to_string(),
+        is_dir: true,
+        size_bytes: 0,
+        children: Vec::new(),
+    };
+    let rd = match fs::read_dir(root) {
+        Ok(r) => r,
+        Err(_) => return node,
+    };
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for e in rd.flatten() {
+        let ft = match e.file_type() {
+            Ok(ft) => ft,
+            Err(_) => continue,
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        let p = e.path();
+        if ft.is_dir() {
+            if is_protected_path(&p)
+                || private.contains_key(&p.to_string_lossy().to_lowercase())
+            {
+                continue;
+            }
+            dirs.push(p);
+        } else if ft.is_file() {
+            let len = e.metadata().map(|m| m.len()).unwrap_or(0);
+            node.size_bytes += len;
+            push_file_node(&mut node, e.file_name(), &p, len, &budget);
+        }
+    }
+    // Walk each top-level child in parallel waves of 8 workers.
+    const WORKERS: usize = 8;
+    let mut i = 0;
+    while i < dirs.len() {
+        let chunk = &dirs[i..(i + WORKERS).min(dirs.len())];
+        let built: Vec<TreeNode> = std::thread::scope(|s| {
+            let handles: Vec<_> = chunk
+                .iter()
+                .map(|p| s.spawn(|| walk_tree(p, private, 1, &budget, &tick, on_dir)))
+                .collect();
+            handles
+                .into_iter()
+                .filter_map(|h| h.join().ok())
+                .collect()
+        });
+        for child in built {
+            node.size_bytes += child.size_bytes;
+            node.children.push(child);
+        }
+        i += WORKERS;
+    }
+    cap_children(&mut node);
+    node
+}
+
+fn push_file_node(
+    node: &mut TreeNode,
+    fname: std::ffi::OsString,
+    path: &Path,
+    len: u64,
+    budget: &AtomicUsize,
+) {
+    if len < TREE_MIN_FILE {
+        return;
+    }
+    if budget
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |b| {
+            (b > 0).then_some(b - 1)
+        })
+        .is_err()
+    {
+        return;
+    }
+    node.children.push(TreeNode {
+        name: fname.to_string_lossy().to_string(),
+        path: path.to_string_lossy().to_string(),
+        is_dir: false,
+        size_bytes: len,
+        children: Vec::new(),
+    });
+}
+
+/// Keeps the biggest children; merges the tail into a synthetic "…" node
+/// so the parent's total stays accurate.
+fn cap_children(node: &mut TreeNode) {
+    node.children
+        .sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    if node.children.len() > TREE_CHILD_CAP {
+        let tail = node.children.split_off(TREE_CHILD_CAP - 1);
+        let tail_size: u64 = tail.iter().map(|c| c.size_bytes).sum();
+        node.children.push(TreeNode {
+            name: format!("… +{}", tail.len()),
+            path: String::new(),
+            is_dir: false,
+            size_bytes: tail_size,
+            children: Vec::new(),
+        });
+    }
+}
+
+fn walk_tree(
+    dir: &Path,
+    private: &HashMap<String, String>,
+    depth: usize,
+    budget: &AtomicUsize,
+    tick: &AtomicU64,
+    on_dir: &(dyn Fn(&Path) + Sync),
+) -> TreeNode {
+    let mut node = TreeNode {
+        name: dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| dir.to_string_lossy().to_string()),
+        path: dir.to_string_lossy().to_string(),
+        is_dir: true,
+        size_bytes: 0,
+        children: Vec::new(),
+    };
+    // Node budget exhausted: still measure the subtree, just stop
+    // recording the individual structure.
+    let take = budget
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |b| {
+            (b > 0).then_some(b - 1)
+        })
+        .is_ok();
+    if !take || depth >= TREE_MAX_DEPTH {
+        let cancel = AtomicBool::new(false);
+        let pause = AtomicBool::new(false);
+        let mut denied = Vec::new();
+        if let Some(s) = measure_dir(
+            dir,
+            private,
+            true,
+            &cancel,
+            &pause,
+            &mut denied,
+            &|_: &Path| {},
+            None,
+        ) {
+            node.size_bytes = s.size;
+        }
+        return node;
+    }
+    if tick.fetch_add(1, Ordering::Relaxed) % 64 == 0 {
+        on_dir(dir);
+    }
+    let rd = match fs::read_dir(dir) {
+        Ok(r) => r,
+        Err(_) => return node,
+    };
+    for e in rd.flatten() {
+        let ft = match e.file_type() {
+            Ok(ft) => ft,
+            Err(_) => continue,
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        let p = e.path();
+        if ft.is_dir() {
+            if is_protected_path(&p)
+                || private.contains_key(&p.to_string_lossy().to_lowercase())
+            {
+                continue;
+            }
+            let child = walk_tree(&p, private, depth + 1, budget, tick, on_dir);
+            node.size_bytes += child.size_bytes;
+            node.children.push(child);
+        } else if ft.is_file() {
+            let len = e.metadata().map(|m| m.len()).unwrap_or(0);
+            node.size_bytes += len;
+            push_file_node(&mut node, e.file_name(), &p, len, budget);
+        }
+    }
+    cap_children(&mut node);
+    node
+}
+
+/// Merges an incremental scan into the previous report: entries under the
+/// new scan roots replace their stale versions, everything else is kept.
+/// Used when a single newly added folder is scanned - a mini-scan must not
+/// wipe the user's previous full report.
+pub fn merge_reports(prev: ScanReport, new: ScanReport) -> ScanReport {
+    let roots: Vec<String> = new
+        .targets
+        .iter()
+        .map(|t| t.trim_end_matches(['\\', '/']).to_lowercase())
+        .collect();
+    // Entries strictly inside a new scan root are refreshed; an entry that
+    // IS the root (e.g. "D:\Games" listed under "D:\") is kept as-is.
+    let under_new = |p: &str| {
+        let lp = p.trim_end_matches(['\\', '/']).to_lowercase();
+        roots
+            .iter()
+            .any(|r| lp.starts_with(&format!("{}\\", r)))
+    };
+    let mut folders: Vec<FolderEntry> = prev
+        .folders
+        .into_iter()
+        .filter(|f| !under_new(&f.path))
+        .collect();
+    folders.extend(new.folders);
+    folders.sort_by_key(|f| std::cmp::Reverse(f.size_bytes));
+    let mut files: Vec<FileEntry> = prev
+        .files
+        .into_iter()
+        .filter(|f| !under_new(&f.path))
+        .collect();
+    files.extend(new.files);
+    files.sort_by_key(|f| std::cmp::Reverse(f.size_bytes));
+    let mut targets = prev.targets;
+    for tg in &new.targets {
+        if !targets.iter().any(|x| x.eq_ignore_ascii_case(tg)) {
+            targets.push(tg.clone());
+        }
+    }
+    let mut denied = prev.denied_paths;
+    for d in new.denied_paths {
+        if !denied.iter().any(|x| x.eq_ignore_ascii_case(&d)) {
+            denied.push(d);
+        }
+    }
+    ScanReport {
+        folders,
+        files,
+        targets,
+        denied_paths: denied,
+        ..new
+    }
+}
+
 /// Re-checks that every entry path still exists. Entries that vanished get
 /// `exists = false` and `note = "Path not found"` instead of disappearing.
 pub fn verify_report(report: &mut ScanReport) {
@@ -600,7 +1689,13 @@ mod tests {
     use std::fs::{create_dir_all, write};
 
     fn build_fixture() -> tempfile::TempDir {
-        let tmp = tempfile::tempdir().unwrap();
+        // %TEMP% itself lives under AppData\Local - the AppData zone
+        // rules would fold the fixture's children away, so fixtures go
+        // under the crate's target dir instead.
+        let tmp = tempfile::Builder::new()
+            .prefix("dfm-scan-")
+            .tempdir_in(concat!(env!("CARGO_MANIFEST_DIR"), "\\target"))
+            .unwrap();
         let root = tmp.path();
         create_dir_all(root.join("Discord/GPUCache")).unwrap();
         write(root.join("Discord/GPUCache/a.bin"), vec![0u8; 1024]).unwrap();
@@ -623,8 +1718,19 @@ mod tests {
         write(root.join("A/f2.txt"), b"world!").unwrap();
 
         let cancel = AtomicBool::new(false);
+        let pause = AtomicBool::new(false);
         let mut denied = Vec::new();
-        let stats = measure_dir(&root.join("A"), &cancel, &mut denied, &mut |_| {}).unwrap();
+        let stats = measure_dir(
+            &root.join("A"),
+            &HashMap::new(),
+            true,
+            &cancel,
+            &pause,
+            &mut denied,
+            &|_: &Path| {},
+            None,
+        )
+        .unwrap();
         assert_eq!(stats.size, 11);
         assert_eq!(stats.files, 2);
         assert_eq!(stats.folders, 2);
@@ -635,10 +1741,14 @@ mod tests {
     fn scan_produces_classified_entries() {
         let tmp = build_fixture();
         let cancel = AtomicBool::new(false);
+        let pause = AtomicBool::new(false);
         let report = run_scan(
             &[tmp.path().to_string_lossy().to_string()],
             &std::collections::HashMap::new(),
+            &std::collections::HashMap::new(),
+            &[],
             &cancel,
+            &pause,
             |_| {},
         );
         assert!(!report.cancelled);
@@ -655,14 +1765,90 @@ mod tests {
     fn scan_can_be_cancelled() {
         let tmp = build_fixture();
         let cancel = AtomicBool::new(true); // cancelled before start
+        let pause = AtomicBool::new(false);
         let report = run_scan(
             &[tmp.path().to_string_lossy().to_string()],
             &std::collections::HashMap::new(),
+            &std::collections::HashMap::new(),
+            &[],
             &cancel,
+            &pause,
             |_| {},
         );
         assert!(report.cancelled);
         assert!(report.folders.is_empty());
+    }
+
+    fn fe(path: &str, name: &str, parent: &str, size: u64) -> FolderEntry {
+        FolderEntry {
+            path: path.into(),
+            name: name.into(),
+            parent_path: parent.into(),
+            size_bytes: size,
+            file_count: 0,
+            folder_count: 0,
+            modified_at: 0,
+            detected_type: "unknown".into(),
+            risk: "yellow".into(),
+            owner_app: None,
+                    owner_vendor: None,
+            owner_source: None,
+            confidence: 0,
+            is_ignored: false,
+            note: None,
+            exists: true,
+            last_verified_at: 0,
+            first_seen_at: None,
+is_new: false,
+            created_at: 0,
+            is_link: false,
+            is_container: false,
+        }
+    }
+
+    #[test]
+    fn merge_keeps_unrelated_and_replaces_rescanned() {
+        let prev = ScanReport {
+            scan_id: "old".into(),
+            targets: vec![r"C:\".into(), r"D:\".into()],
+            folders: vec![
+                fe(r"C:\Old", "Old", r"C:\", 1),
+                fe(r"D:\Games\sub", "sub", r"D:\Games", 9),
+            ],
+            ..Default::default()
+        };
+        let new = ScanReport {
+            scan_id: "new".into(),
+            targets: vec![r"D:\Games".into()],
+            folders: vec![fe(r"D:\Games\fresh", "fresh", r"D:\Games", 5)],
+            ..Default::default()
+        };
+        let merged = merge_reports(prev, new);
+        // Stale entry under D:\Games replaced, unrelated C:\Old kept.
+        assert!(merged.folders.iter().any(|f| f.path == r"C:\Old"));
+        assert!(merged.folders.iter().any(|f| f.path == r"D:\Games\fresh"));
+        assert!(!merged.folders.iter().any(|f| f.path == r"D:\Games\sub"));
+        assert!(merged.targets.iter().any(|t| t == r"D:\Games"));
+        assert!(merged.targets.iter().any(|t| t == r"C:\"));
+    }
+
+    #[test]
+    fn nested_targets_are_deduplicated() {
+        let tmp = build_fixture();
+        let root = tmp.path().to_string_lossy().to_string();
+        let cancel = AtomicBool::new(false);
+        let pause = AtomicBool::new(false);
+        // The child path is inside the parent - only the parent is scanned.
+        let report = run_scan(
+            &[root.clone(), format!("{}\\Game", root)],
+            &std::collections::HashMap::new(),
+            &std::collections::HashMap::new(),
+            &[],
+            &cancel,
+            &pause,
+            |_| {},
+        );
+        assert_eq!(report.targets, vec![root]);
     }
 
     fn app(name: &str, loc: Option<&str>) -> InstalledApp {
@@ -676,6 +1862,8 @@ mod tests {
             registry_key: None,
             install_date: None,
             kind: "desktop".into(),
+            note: None,
+is_game: false, is_new: false, first_seen_at: None,
         }
     }
 
@@ -694,6 +1882,7 @@ mod tests {
                     detected_type: "unknown".into(),
                     risk: "yellow".into(),
                     owner_app: None,
+                    owner_vendor: None,
                     owner_source: None,
                     confidence: 20,
                     is_ignored: false,
@@ -701,6 +1890,10 @@ mod tests {
                     exists: true,
                     last_verified_at: 0,
                     first_seen_at: None,
+is_new: false,
+            created_at: 0,
+            is_link: false,
+                    is_container: false,
                 },
                 FolderEntry {
                     path: r"C:\Program Files\Steam\steamapps".into(),
@@ -713,6 +1906,7 @@ mod tests {
                     detected_type: "unknown".into(),
                     risk: "yellow".into(),
                     owner_app: None,
+                    owner_vendor: None,
                     owner_source: None,
                     confidence: 20,
                     is_ignored: false,
@@ -720,6 +1914,10 @@ mod tests {
                     exists: true,
                     last_verified_at: 0,
                     first_seen_at: None,
+is_new: false,
+            created_at: 0,
+            is_link: false,
+                    is_container: false,
                 },
             ],
             ..Default::default()
@@ -728,7 +1926,7 @@ mod tests {
             app("Discord", Some(r"C:\Users\u\AppData\Local\Discord")),
             app("Steam", Some(r"C:\Program Files\Steam")),
         ];
-        enrich_owners(&mut report, &apps);
+        enrich_owners(&mut report, &apps, &[]);
         assert_eq!(report.folders[0].owner_app.as_deref(), Some("Discord"));
         assert_eq!(report.folders[0].detected_type, "app_data");
         assert_eq!(report.folders[1].owner_app.as_deref(), Some("Steam"));
@@ -748,6 +1946,7 @@ mod tests {
                 detected_type: "system_area".into(),
                 risk: "red".into(),
                 owner_app: None,
+                    owner_vendor: None,
                 owner_source: None,
                 confidence: 99,
                 is_ignored: false,
@@ -755,11 +1954,15 @@ mod tests {
                 exists: true,
                 last_verified_at: 0,
                 first_seen_at: None,
+is_new: false,
+            created_at: 0,
+            is_link: false,
+                is_container: false,
             }],
             ..Default::default()
         };
         let apps = vec![app("Windows Tools", None)];
-        enrich_owners(&mut report, &apps);
+        enrich_owners(&mut report, &apps, &[]);
         assert!(report.folders[0].owner_app.is_none());
     }
 }

@@ -5,6 +5,7 @@ import type {
   FolderEntry,
   InstalledApp,
   ScanReport,
+  ScanTarget,
 } from "../types";
 
 const GB = 1024 * 1024 * 1024;
@@ -82,6 +83,23 @@ export const demoTargets = [
   "C:\\ProgramData",
   "C:\\Program Files",
   "C:\\Program Files (x86)",
+];
+
+/** Structured variant of demoTargets, grouped per drive. */
+export const demoScanTargets: ScanTarget[] = [
+  { path: "C:\\", drive: "C:\\", kind: "drive" },
+  { path: "C:\\Users\\demo", drive: "C:\\", kind: "user" },
+  { path: "C:\\Users\\demo\\AppData\\Local", drive: "C:\\", kind: "user" },
+  { path: "C:\\Users\\demo\\AppData\\Roaming", drive: "C:\\", kind: "user" },
+  { path: "C:\\Users\\demo\\AppData\\LocalLow", drive: "C:\\", kind: "user" },
+  { path: "C:\\Users\\demo\\Documents", drive: "C:\\", kind: "user" },
+  { path: "C:\\Users\\demo\\Downloads", drive: "C:\\", kind: "user" },
+  { path: "C:\\Users\\demo\\Saved Games", drive: "C:\\", kind: "user" },
+  { path: "C:\\ProgramData", drive: "C:\\", kind: "system" },
+  { path: "C:\\Program Files", drive: "C:\\", kind: "system" },
+  { path: "C:\\Program Files (x86)", drive: "C:\\", kind: "system" },
+  { path: "D:\\", drive: "D:\\", kind: "drive" },
+  { path: "X:\\", drive: "X:\\", kind: "drive" },
 ];
 
 export const demoAppDataRoots = [

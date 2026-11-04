@@ -82,6 +82,7 @@ export function ContextMenu({
     const el = ref.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
+    // Use actual clientX/clientY from state, then clamp to viewport
     const x = Math.max(4, Math.min(state.x, window.innerWidth - r.width - 4));
     const y = Math.max(4, Math.min(state.y, window.innerHeight - r.height - 4));
     setPos({ x, y });
@@ -107,11 +108,13 @@ export function ContextMenu({
 
   if (!state) return null;
 
-  const style: React.CSSProperties = pos ?? {
-    left: state.x,
-    top: state.y,
-    visibility: "hidden",
-  };
+  const style: React.CSSProperties = pos
+    ? { left: pos.x, top: pos.y }
+    : {
+        left: state.x,
+        top: state.y,
+        visibility: "hidden",
+      };
 
   return (
     <div className="ctx-menu" ref={ref} style={style} role="menu">

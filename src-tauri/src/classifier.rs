@@ -107,6 +107,7 @@ fn yellow_name(name: &str) -> Option<(&'static str, u8)> {
         "user data" => ("app_user_data", 70),
         "dumps" => ("dumps", 60),
         "backup" | "backups" => ("backup", 70),
+        ".continue" => ("tool_data", 70),
         _ => return None,
     };
     Some(hit)
@@ -429,6 +430,13 @@ mod tests {
             let c = cls(p);
             assert_eq!(c.owner_app.as_deref(), Some(owner), "owner for {}", p);
         }
+    }
+
+    #[test]
+    fn continue_is_tool_data_not_game() {
+        let c = cls(r"C:\Users\demo\.continue");
+        assert_eq!(c.detected_type, "tool_data");
+        assert!(!c.detected_type.contains("game"));
     }
 
     #[test]

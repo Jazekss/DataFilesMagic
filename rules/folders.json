@@ -1,0 +1,1019 @@
+{
+ "version": 1,
+ "updated": "2026-10-27",
+ "rules": [
+  {
+   "folder": "discord",
+   "owner": "Discord",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Discord Inc."
+  },
+  {
+   "folder": "Discord",
+   "owner": "Discord",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Discord Inc."
+  },
+  {
+   "folder": "Spotify",
+   "owner": "Spotify",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Spotify AB"
+  },
+  {
+   "folder": "Spotify",
+   "owner": "Spotify",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Spotify AB"
+  },
+  {
+   "folder": "Code",
+   "owner": "Visual Studio Code",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": "Programs",
+   "owner": "User-installed programs",
+   "type": "app",
+   "parent": "Local"
+  },
+  {
+   "folder": "Telegram Desktop",
+   "owner": "Telegram Desktop",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Telegram FZ-LLC"
+  },
+  {
+   "folder": "Slack",
+   "owner": "Slack",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Slack Technologies"
+  },
+  {
+   "folder": "Zoom",
+   "owner": "Zoom",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Zoom Video Communications"
+  },
+  {
+   "folder": "obs-studio",
+   "owner": "OBS Studio",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "OBS Project"
+  },
+  {
+   "folder": "vlc",
+   "owner": "VLC media player",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "VideoLAN"
+  },
+  {
+   "folder": "Notepad++",
+   "owner": "Notepad++",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Notepad++ Team"
+  },
+  {
+   "folder": "7-Zip",
+   "owner": "7-Zip",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Igor Pavlov"
+  },
+  {
+   "folder": "Mozilla",
+   "owner": "Mozilla Firefox / Thunderbird",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Mozilla"
+  },
+  {
+   "folder": "Mozilla",
+   "owner": "Mozilla Firefox / Thunderbird",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Mozilla"
+  },
+  {
+   "folder": "Opera Software",
+   "owner": "Opera",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Opera Software"
+  },
+  {
+   "folder": "Opera Software",
+   "owner": "Opera",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Opera Software"
+  },
+  {
+   "folder": "BraveSoftware",
+   "owner": "Brave Browser",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Brave Software"
+  },
+  {
+   "folder": "Vivaldi",
+   "owner": "Vivaldi",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Vivaldi Technologies"
+  },
+  {
+   "folder": "Steam",
+   "owner": "Steam",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Valve"
+  },
+  {
+   "folder": "EpicGamesLauncher",
+   "owner": "Epic Games Launcher",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Epic Games"
+  },
+  {
+   "folder": "Battle.net",
+   "owner": "Battle.net",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Blizzard Entertainment"
+  },
+  {
+   "folder": "Battle.net",
+   "owner": "Battle.net",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Blizzard Entertainment"
+  },
+  {
+   "folder": "Blizzard Entertainment",
+   "owner": "Battle.net",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Blizzard Entertainment"
+  },
+  {
+   "folder": "EADesktop",
+   "owner": "EA app",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Electronic Arts"
+  },
+  {
+   "folder": "Electronic Arts",
+   "owner": "EA app",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Electronic Arts"
+  },
+  {
+   "folder": "Origin",
+   "owner": "Origin",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Electronic Arts"
+  },
+  {
+   "folder": "Ubisoft Game Launcher",
+   "owner": "Ubisoft Connect",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Ubisoft"
+  },
+  {
+   "folder": "GOG.com",
+   "owner": "GOG Galaxy",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "GOG"
+  },
+  {
+   "folder": "Riot Games",
+   "owner": "Riot Client",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Riot Games"
+  },
+  {
+   "folder": "NVIDIA",
+   "owner": "NVIDIA drivers / GeForce Experience",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "NVIDIA"
+  },
+  {
+   "folder": "NVIDIA Corporation",
+   "owner": "NVIDIA App",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "NVIDIA"
+  },
+  {
+   "folder": "AMD",
+   "owner": "AMD Software",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "AMD"
+  },
+  {
+   "folder": "Intel",
+   "owner": "Intel drivers",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Intel"
+  },
+  {
+   "folder": "JetBrains",
+   "owner": "JetBrains IDEs",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "JetBrains"
+  },
+  {
+   "folder": "JetBrains",
+   "owner": "JetBrains IDEs",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "JetBrains"
+  },
+  {
+   "folder": "npm",
+   "owner": "Node.js (npm)",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "OpenJS Foundation"
+  },
+  {
+   "folder": "npm-cache",
+   "owner": "Node.js (npm cache)",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "OpenJS Foundation"
+  },
+  {
+   "folder": "pip",
+   "owner": "Python (pip cache)",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Python Software Foundation"
+  },
+  {
+   "folder": "Python",
+   "owner": "Python",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Python Software Foundation"
+  },
+  {
+   "folder": "Yarn",
+   "owner": "Yarn",
+   "type": "app",
+   "parent": "Local"
+  },
+  {
+   "folder": "pnpm",
+   "owner": "pnpm",
+   "type": "app",
+   "parent": "Local"
+  },
+  {
+   "folder": "pnpm-cache",
+   "owner": "pnpm",
+   "type": "app",
+   "parent": "Local"
+  },
+  {
+   "folder": "Docker",
+   "owner": "Docker Desktop",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Docker Inc."
+  },
+  {
+   "folder": "Docker Desktop",
+   "owner": "Docker Desktop",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Docker Inc."
+  },
+  {
+   "folder": "GitHubDesktop",
+   "owner": "GitHub Desktop",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "GitHub"
+  },
+  {
+   "folder": "GitHub Desktop",
+   "owner": "GitHub Desktop",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "GitHub"
+  },
+  {
+   "folder": "Postman",
+   "owner": "Postman",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Postman"
+  },
+  {
+   "folder": "Figma",
+   "owner": "Figma",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Figma"
+  },
+  {
+   "folder": "Figma",
+   "owner": "Figma",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Figma"
+  },
+  {
+   "folder": "Adobe",
+   "owner": "Adobe applications",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Adobe"
+  },
+  {
+   "folder": "Adobe",
+   "owner": "Adobe applications",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Adobe"
+  },
+  {
+   "folder": "Blackmagic Design",
+   "owner": "DaVinci Resolve",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Blackmagic Design"
+  },
+  {
+   "folder": "Blender Foundation",
+   "owner": "Blender",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Blender Foundation"
+  },
+  {
+   "folder": "Audacity",
+   "owner": "Audacity",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Audacity Team"
+  },
+  {
+   "folder": "WhatsApp",
+   "owner": "WhatsApp",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Meta"
+  },
+  {
+   "folder": "Viber",
+   "owner": "Viber",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Rakuten Viber"
+  },
+  {
+   "folder": "ViberPC",
+   "owner": "Viber",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Rakuten Viber"
+  },
+  {
+   "folder": "Signal",
+   "owner": "Signal",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Signal Messenger"
+  },
+  {
+   "folder": "Skype",
+   "owner": "Skype",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": "Teams",
+   "owner": "Microsoft Teams (classic)",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": "Microsoft Teams",
+   "owner": "Microsoft Teams",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": "OneDrive",
+   "owner": "Microsoft OneDrive",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": "Dropbox",
+   "owner": "Dropbox",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Dropbox"
+  },
+  {
+   "folder": "Google",
+   "owner": "Google Chrome / Google apps",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Google"
+  },
+  {
+   "folder": "Chromium",
+   "owner": "Chromium",
+   "type": "app",
+   "parent": "Local"
+  },
+  {
+   "folder": "qBittorrent",
+   "owner": "qBittorrent",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "qBittorrent project"
+  },
+  {
+   "folder": "qBittorrent",
+   "owner": "qBittorrent",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "qBittorrent project"
+  },
+  {
+   "folder": "uTorrent",
+   "owner": "µTorrent",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "BitTorrent Inc."
+  },
+  {
+   "folder": "WinRAR",
+   "owner": "WinRAR",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "win.rar GmbH"
+  },
+  {
+   "folder": "Greenshot",
+   "owner": "Greenshot",
+   "type": "app",
+   "parent": "Roaming"
+  },
+  {
+   "folder": "ShareX",
+   "owner": "ShareX",
+   "type": "app",
+   "parent": "Local"
+  },
+  {
+   "folder": "Everything",
+   "owner": "Everything",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "voidtools"
+  },
+  {
+   "folder": "CrashDumps",
+   "owner": "Windows crash dumps",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": "D3DSCache",
+   "owner": "DirectX shader cache",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": "Temp",
+   "owner": "Windows temporary files",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": "Packages",
+   "owner": "Microsoft Store apps (protected)",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Microsoft"
+  },
+  {
+   "folder": "Ollama",
+   "owner": "Ollama",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Ollama"
+  },
+  {
+   "folder": "LM Studio",
+   "owner": "LM Studio",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "LM Studio"
+  },
+  {
+   "folder": "Claude",
+   "owner": "Claude",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Anthropic"
+  },
+  {
+   "folder": "AnthropicClaude",
+   "owner": "Claude",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Anthropic"
+  },
+  {
+   "folder": "cursor",
+   "owner": "Cursor",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Anysphere"
+  },
+  {
+   "folder": "Windsurf",
+   "owner": "Windsurf",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Codeium"
+  },
+  {
+   "folder": "Unity",
+   "owner": "Unity",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Unity Technologies"
+  },
+  {
+   "folder": "UnityHub",
+   "owner": "Unity Hub",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Unity Technologies"
+  },
+  {
+   "folder": "UnrealEngine",
+   "owner": "Unreal Engine",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Epic Games"
+  },
+  {
+   "folder": "Overwolf",
+   "owner": "Overwolf",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Overwolf"
+  },
+  {
+   "folder": "CurseForge",
+   "owner": "CurseForge",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Overwolf"
+  },
+  {
+   "folder": ".minecraft",
+   "owner": "Minecraft",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Mojang"
+  },
+  {
+   "folder": "Vortex",
+   "owner": "Vortex Mod Manager",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Nexus Mods"
+  },
+  {
+   "folder": "Playnite",
+   "owner": "Playnite",
+   "type": "app",
+   "parent": "Roaming"
+  },
+  {
+   "folder": "Logitech",
+   "owner": "Logitech G HUB / Options",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Logitech"
+  },
+  {
+   "folder": "LGHUB",
+   "owner": "Logitech G HUB",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Logitech"
+  },
+  {
+   "folder": "Razer",
+   "owner": "Razer Synapse",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Razer"
+  },
+  {
+   "folder": "Corsair",
+   "owner": "Corsair iCUE",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "Corsair"
+  },
+  {
+   "folder": "MSI",
+   "owner": "MSI Center / Afterburner",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "MSI"
+  },
+  {
+   "folder": "ASUS",
+   "owner": "ASUS Armoury Crate",
+   "type": "app",
+   "parent": "Local",
+   "publisher": "ASUS"
+  },
+  {
+   "folder": "TeamViewer",
+   "owner": "TeamViewer",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "TeamViewer"
+  },
+  {
+   "folder": "AnyDesk",
+   "owner": "AnyDesk",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "AnyDesk Software"
+  },
+  {
+   "folder": "Wondershare",
+   "owner": "Wondershare apps",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Wondershare"
+  },
+  {
+   "folder": "Canva",
+   "owner": "Canva",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Canva"
+  },
+  {
+   "folder": "Notion",
+   "owner": "Notion",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Notion Labs"
+  },
+  {
+   "folder": "Obsidian",
+   "owner": "Obsidian",
+   "type": "app",
+   "parent": "Roaming",
+   "publisher": "Obsidian"
+  },
+  {
+   "folder": "Rockstar Games",
+   "owner": "Rockstar Games",
+   "type": "game",
+   "parent": "Documents",
+   "publisher": "Rockstar Games"
+  },
+  {
+   "folder": "Rockstar Games",
+   "owner": "Rockstar Games Launcher",
+   "type": "game",
+   "parent": "Local",
+   "publisher": "Rockstar Games"
+  },
+  {
+   "folder": "My Games",
+   "owner": "Various games (saves)",
+   "type": "game",
+   "parent": "Documents"
+  },
+  {
+   "folder": "Paradox Interactive",
+   "owner": "Paradox games",
+   "type": "game",
+   "parent": "Documents",
+   "publisher": "Paradox Interactive"
+  },
+  {
+   "folder": "Electronic Arts",
+   "owner": "EA games (saves)",
+   "type": "game",
+   "parent": "Documents",
+   "publisher": "Electronic Arts"
+  },
+  {
+   "folder": "Battlefield 2042",
+   "owner": "Battlefield 2042",
+   "type": "game",
+   "parent": "Documents",
+   "publisher": "Electronic Arts"
+  },
+  {
+   "folder": "Witcher 3",
+   "owner": "The Witcher 3",
+   "type": "game",
+   "parent": "Documents",
+   "publisher": "CD PROJEKT RED"
+  },
+  {
+   "folder": "The Witcher 3",
+   "owner": "The Witcher 3",
+   "type": "game",
+   "parent": "Documents",
+   "publisher": "CD PROJEKT RED"
+  },
+  {
+   "folder": "CD Projekt Red",
+   "owner": "CD PROJEKT RED games",
+   "type": "game",
+   "parent": "Local",
+   "publisher": "CD PROJEKT RED"
+  },
+  {
+   "folder": "FactoryGame",
+   "owner": "Satisfactory",
+   "type": "game",
+   "parent": "Local",
+   "publisher": "Coffee Stain Studios"
+  },
+  {
+   "folder": "Larian Studios",
+   "owner": "Baldur's Gate 3 / Divinity",
+   "type": "game",
+   "parent": "Local",
+   "publisher": "Larian Studios"
+  },
+  {
+   "folder": "FortniteGame",
+   "owner": "Fortnite",
+   "type": "game",
+   "parent": "Local",
+   "publisher": "Epic Games"
+  },
+  {
+   "folder": "VALORANT",
+   "owner": "VALORANT",
+   "type": "game",
+   "parent": "Local",
+   "publisher": "Riot Games"
+  },
+  {
+   "folder": "Hogwarts Legacy",
+   "owner": "Hogwarts Legacy",
+   "type": "game",
+   "parent": "Local",
+   "publisher": "WB Games"
+  },
+  {
+   "folder": "Cyberpunk 2077",
+   "owner": "Cyberpunk 2077",
+   "type": "game",
+   "parent": "Local",
+   "publisher": "CD PROJEKT RED"
+  },
+  {
+   "folder": "Kingdom Come Deliverance II",
+   "owner": "Kingdom Come: Deliverance II",
+   "type": "game",
+   "parent": "Documents",
+   "publisher": "Warhorse Studios"
+  },
+  {
+   "folder": "EldenRing",
+   "owner": "ELDEN RING",
+   "type": "game",
+   "parent": "Roaming",
+   "publisher": "FromSoftware"
+  },
+  {
+   "folder": "Factorio",
+   "owner": "Factorio",
+   "type": "game",
+   "parent": "Roaming",
+   "publisher": "Wube Software"
+  },
+  {
+   "folder": "StardewValley",
+   "owner": "Stardew Valley",
+   "type": "game",
+   "parent": "Roaming",
+   "publisher": "ConcernedApe"
+  },
+  {
+   "folder": "Terraria",
+   "owner": "Terraria",
+   "type": "game",
+   "parent": "Documents",
+   "publisher": "Re-Logic"
+  },
+  {
+   "folder": "Euro Truck Simulator 2",
+   "owner": "Euro Truck Simulator 2",
+   "type": "game",
+   "parent": "Documents",
+   "publisher": "SCS Software"
+  },
+  {
+   "folder": "American Truck Simulator",
+   "owner": "American Truck Simulator",
+   "type": "game",
+   "parent": "Documents",
+   "publisher": "SCS Software"
+  },
+  {
+   "folder": "Assassin's Creed Valhalla",
+   "owner": "Assassin's Creed Valhalla",
+   "type": "game",
+   "parent": "Documents",
+   "publisher": "Ubisoft"
+  },
+  {
+   "folder": "Ubisoft",
+   "owner": "Ubisoft games",
+   "type": "game",
+   "parent": "Documents",
+   "publisher": "Ubisoft"
+  },
+  {
+   "folder": "Call of Duty",
+   "owner": "Call of Duty",
+   "type": "game",
+   "parent": "Documents",
+   "publisher": "Activision"
+  },
+  {
+   "folder": "Activision",
+   "owner": "Activision games",
+   "type": "game",
+   "parent": "Local",
+   "publisher": "Activision"
+  },
+  {
+   "folder": "Cities Skylines II",
+   "owner": "Cities: Skylines II",
+   "type": "game",
+   "parent": "LocalLow",
+   "publisher": "Colossal Order"
+  },
+  {
+   "folder": "Colossal Order",
+   "owner": "Cities: Skylines",
+   "type": "game",
+   "parent": "LocalLow",
+   "publisher": "Colossal Order"
+  },
+  {
+   "folder": "Hello Games",
+   "owner": "No Man's Sky",
+   "type": "game",
+   "parent": "Roaming",
+   "publisher": "Hello Games"
+  },
+  {
+   "folder": "Mojang",
+   "owner": "Minecraft",
+   "type": "game",
+   "parent": "LocalLow",
+   "publisher": "Mojang"
+  },
+  {
+   "folder": "Klei",
+   "owner": "Klei games (Don't Starve, ONI)",
+   "type": "game",
+   "parent": "Documents",
+   "publisher": "Klei Entertainment"
+  },
+  {
+   "folder": "Avalanche Studios",
+   "owner": "Avalanche Studios games",
+   "type": "game",
+   "parent": "Documents",
+   "publisher": "Avalanche Studios"
+  },
+  {
+   "folder": "Saber Interactive",
+   "owner": "Saber Interactive games",
+   "type": "game",
+   "parent": "Local",
+   "publisher": "Saber Interactive"
+  },
+  {
+   "folder": "Bethesda Softworks",
+   "owner": "Bethesda games",
+   "type": "game",
+   "parent": "Local",
+   "publisher": "Bethesda"
+  },
+  {
+   "folder": "Fallout4",
+   "owner": "Fallout 4",
+   "type": "game",
+   "parent": "Local",
+   "publisher": "Bethesda"
+  },
+  {
+   "folder": "Skyrim Special Edition",
+   "owner": "Skyrim Special Edition",
+   "type": "game",
+   "parent": "Local",
+   "publisher": "Bethesda"
+  },
+  {
+   "folder": "Starfield",
+   "owner": "Starfield",
+   "type": "game",
+   "parent": "Local",
+   "publisher": "Bethesda"
+  },
+  {
+   "folder": "BeamNG.drive",
+   "owner": "BeamNG.drive",
+   "type": "game",
+   "parent": "Local",
+   "publisher": "BeamNG"
+  },
+  {
+   "folder": "Escape from Tarkov",
+   "owner": "Escape from Tarkov",
+   "type": "game",
+   "parent": "Roaming",
+   "publisher": "Battlestate Games"
+  },
+  {
+   "folder": "Battlestate Games",
+   "owner": "Escape from Tarkov",
+   "type": "game",
+   "parent": "Local",
+   "publisher": "Battlestate Games"
+  },
+  {
+   "folder": "SquareEnix",
+   "owner": "Square Enix games",
+   "type": "game",
+   "parent": "Documents",
+   "publisher": "Square Enix"
+  },
+  {
+   "folder": "CAPCOM",
+   "owner": "Capcom games",
+   "type": "game",
+   "parent": "Documents",
+   "publisher": "Capcom"
+  },
+  {
+   "folder": "Microsoft Flight Simulator",
+   "owner": "Microsoft Flight Simulator",
+   "type": "game",
+   "parent": "Roaming",
+   "publisher": "Microsoft"
+  }
+ ]
+}

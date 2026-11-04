@@ -1,8 +1,23 @@
 # Adding a translation
 
-The UI is fully localized. Current languages: English, Latvian, Russian.
+The UI is fully localized. Built-in languages: English, Latvian, Russian.
 
-To add one (example: German):
+## The easy way (no build needed)
+
+Users can drop a community language pack into the app's `langs` folder:
+
+1. In the app: **Settings → Open langs folder**. The folder opens in
+   Explorer and contains `en.template.json`.
+2. Copy `en.template.json` → `de.json` (the file stem becomes the
+   language id).
+3. Translate the **values** — never change the key names. Optionally add
+   `"_label": "Deutsch"` at the top to set the display name.
+4. Restart the app (or reopen Settings) and pick the language under
+   "Community". Missing keys fall back to English.
+
+Existing pack files are never overwritten — your translations are safe.
+
+## The contributor way (bundled language)
 
 1. Copy `src/locales/en.json` → `src/locales/de.json`.
 2. Translate the **values** — never change the key names.
@@ -14,7 +29,7 @@ To add one (example: German):
    npm run test:locales   # key parity with en.json
    npm test               # all tests
    ```
-5. Open a Pull Request.
+5. Open a Pull Request on GitHub.
 
 If a key is missing in the new language, the app falls back to English and
 logs a `[i18n] missing key` warning to the console — untranslated keys never

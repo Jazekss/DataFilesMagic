@@ -26,6 +26,28 @@ Fork the repo, create a feature branch, keep changes focused.
 - New UI strings go into `src/locales/en.json` first — see
   [TRANSLATIONS.md](TRANSLATIONS.md).
 
+## Adding a folder to the community list (no coding needed)
+
+`rules/folders.json` tells the app which program owns a folder. Every user
+with *Download community folder list* enabled gets your entry within a day.
+
+```json
+{ "folder": "discord", "parent": "Roaming", "owner": "Discord", "type": "app", "publisher": "Discord Inc." }
+```
+
+- `folder` - folder name (case-insensitive). `Foo*` matches names starting
+  with `Foo`.
+- `parent` - optional; the folder it sits in (`Local`, `Roaming`,
+  `LocalLow`, `Documents`, `ProgramData`, `Saved Games`, or a vendor folder
+  like `Ubisoft`).
+- `owner` - app or game name shown in the app.
+- `type` - `app`, `game`, `cache` or `save`.
+- `publisher` - optional.
+
+Edit the file directly on GitHub (pencil icon → *Propose changes*) or open
+an issue - the app's *Suggest to community* menu item pre-fills one for you.
+Only add folders you are sure about; never include usernames or full paths.
+
 ## Adding a cleanup / risk rule
 
 Rules live in `src-tauri/src/classifier.rs`:

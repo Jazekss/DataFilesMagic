@@ -1,15 +1,17 @@
 use crate::db;
+use crate::identify;
 use crate::platform;
 use crate::registry_apps;
 use crate::scanner;
 use crate::state::AppState;
 use crate::types::{
-    ColumnPref, DashboardData, DriveInfo, InstalledApp, PlatformInfo, ScanProgress, ScanReport,
+    ColumnPref, CustomLang, DashboardData, DriveInfo, InstalledApp, PlatformInfo, ScanProgress,
+    ScanReport, ScanTarget,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[tauri::command]
 pub fn get_platform_info() -> PlatformInfo {
@@ -39,6 +41,12 @@ pub fn get_default_targets() -> Vec<String> {
     platform::default_scan_targets()
 }
 
+/// Structured scan targets grouped by drive for the Scan page UI.
+#[tauri::command]
+pub fn get_scan_targets() -> Vec<ScanTarget> {
+    platform::scan_targets()
+}
+
 #[tauri::command]
 pub fn get_appdata_roots() -> Vec<String> {
     if platform::is_windows() {
@@ -49,15 +57,19 @@ pub fn get_appdata_roots() -> Vec<String> {
 }
 
 #[tauri::command]
+/// `merge = true` merges the result into the previous report instead of
+/// replacing it (used by "Scan & add" for a single newly added folder).
 pub fn start_scan(
     app: AppHandle,
     state: State<AppState>,
     targets: Vec<String>,
+    merge: Option<bool>,
 ) -> Result<String, String> {
     if targets.is_empty() {
         return Err("no scan targets".to_string());
     }
     state.cancel.store(false, Ordering::SeqCst);
+    state.pause.store(false, Ordering::SeqCst);
 
     let scan_id = format!(
         "scan-{}",
@@ -68,6 +80,7 @@ pub fn start_scan(
     );
 
     let cancel = Arc::clone(&state.cancel);
+    let pause = Arc::clone(&state.pause);
     let status = Arc::clone(&state.status);
     let last = Arc::clone(&state.last);
     let db = Arc::clone(&state.db);
@@ -95,91 +108,70 @@ pub fn start_scan(
                 entries_found: r.folders.len() as u64,
                 done: false,
                 cancelled: false,
+                paused: false,
             });
             r
         } else {
             // Private folders configured by the user (path -> mode:
             // ignore / noscan / count).
-            let private: std::collections::HashMap<String, String> = db
-                .get_setting("privateFolders")
-                .and_then(|v| serde_json::from_str::<Vec<serde_json::Value>>(&v).ok())
-                .map(|list| {
-                    list.iter()
-                        .filter_map(|o| {
-                            Some((
-                                o["path"].as_str()?.trim_end_matches('\\').to_lowercase(),
-                                o["mode"].as_str()?.to_string(),
-                            ))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            scanner::run_scan(&targets, &private, &cancel, &mut emit)
+            let private = private_map(&db);
+            // Inventory BEFORE the scan: known install roots let the
+            // scanner treat an app/game directory as one measured unit
+            // instead of itemizing its internal subfolders.
+            let apps = if platform::is_windows() {
+                gather_apps(&db)
+            } else {
+                Vec::new()
+            };
+            {
+                let keys: Vec<String> = apps.iter().map(app_key).collect();
+                db.record_seen_apps(&keys, now_secs());
+            }
+            let mut app_roots = app_root_map(&apps);
+            // Extra data folders the user attached to a custom app
+            // (AppData / Documents roots in the add dialog) are treated
+            // as owned units just like install locations.
+            app_roots.extend(custom_aux_roots(&db));
+            // Publisher index doubles in the scanner (AppData vendor
+            // containers) and the post-scan owner attribution.
+            let pubs = crate::publishers::publisher_index(
+                &db.get_setting("publisherDb").unwrap_or_default(),
+            );
+            let mut r = scanner::run_scan(
+                &targets, &private, &app_roots, &pubs, &cancel, &pause, &mut emit,
+            );
+            // Post-scan: attribute folders to installed applications
+            // (name/path matching, portable/game marker files, exe
+            // version info, known-publisher DB).
+            if platform::is_windows() {
+                scanner::enrich_owners(&mut r, &apps, &pubs);
+            }
+            r
         };
         report.scan_id = sid.clone();
 
-        // Post-scan: attribute folders to installed applications
-        // (read-only registry + Store inventory, name/path matching,
-        // portable/game marker files). Manually added apps/games count
-        // as installed apps for ownership purposes.
-        if !use_mock && platform::is_windows() {
-            let mut apps = registry_apps::list_installed_apps();
-            apps.extend(registry_apps::list_store_apps());
-            if let Some(v) = db.get_setting("customApps") {
-                if let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(&v) {
-                    for o in list {
-                        let loc = o["path"].as_str().map(|s| s.to_string());
-                        let name = o["name"]
-                            .as_str()
-                            .filter(|s| !s.is_empty())
-                            .map(|s| s.to_string())
-                            .or_else(|| {
-                                loc.as_deref().and_then(|l| {
-                                    l.trim_end_matches('\\')
-                                        .rsplit('\\')
-                                        .next()
-                                        .map(|s| s.to_string())
-                                })
-                            });
-                        if let (Some(name), Some(_)) = (name, &loc) {
-                            apps.push(crate::types::InstalledApp {
-                                name,
-                                publisher: o["publisher"].as_str().map(|s| s.to_string()),
-                                version: None,
-                                install_location: loc,
-                                uninstall_command: None,
-                                estimated_size_bytes: None,
-                                registry_key: None,
-                                install_date: None,
-                                kind: "desktop".to_string(),
-                            });
-                        }
-                    }
-                }
+        // "New since last scan": a persistent seen-paths table survives
+        // scans of different areas; the first scan of an area is only a
+        // baseline (nothing highlighted).
+        if !report.cancelled || !report.folders.is_empty() {
+            let now = report.finished_at.max(1);
+            let paths: Vec<String> = report.folders.iter().map(|f| f.path.clone()).collect();
+            let seen = db.record_seen_paths(&targets, &paths, now);
+            for f in &mut report.folders {
+                let k = f.path.trim_end_matches(['\\', '/']).to_lowercase();
+                let fs = seen.get(&k).copied().unwrap_or(0);
+                f.first_seen_at = if fs > 0 { Some(fs) } else { None };
+                f.is_new = fs == now;
             }
-            scanner::enrich_owners(&mut report, &apps);
         }
 
-        // Mark entries that were not in the previous report as new.
-        if let Some(prev) = db.load_last_report() {
-            let known: std::collections::HashSet<String> =
-                prev.folders.iter().map(|f| f.path.to_lowercase()).collect();
-            let now = report.finished_at;
-            for f in &mut report.folders {
-                f.first_seen_at = if known.contains(&f.path.to_lowercase()) {
-                    prev.folders
-                        .iter()
-                        .find(|p| p.path.to_lowercase() == f.path.to_lowercase())
-                        .and_then(|p| p.first_seen_at)
-                } else {
-                    Some(now)
-                };
-            }
-        } else {
-            for f in &mut report.folders {
-                if f.first_seen_at.is_none() {
-                    f.first_seen_at = Some(report.finished_at);
-                }
+        // Incremental scans (e.g. "Scan & add" on one folder) merge into
+        // the previous report instead of wiping it.
+        if merge.unwrap_or(false) {
+            if let Some(prev) = db.load_last_report() {
+                let mut merged = scanner::merge_reports(prev, report);
+                merged.scan_id = sid.clone();
+                report = merged;
             }
         }
 
@@ -207,6 +199,7 @@ pub fn start_scan(
             entries_found: report.folders.len() as u64,
             done: true,
             cancelled: report.cancelled,
+            paused: false,
         });
         *last.lock() = Some(report);
     });
@@ -217,6 +210,31 @@ pub fn start_scan(
 #[tauri::command]
 pub fn cancel_scan(state: State<AppState>) {
     state.cancel.store(true, Ordering::SeqCst);
+    // Unpause so a paused scan can observe the cancel flag and exit.
+    state.pause.store(false, Ordering::SeqCst);
+}
+
+/// Pauses the running scan (it waits between folders until resumed).
+/// Also flags the cached progress so the UI switches immediately.
+#[tauri::command]
+pub fn pause_scan(app: AppHandle, state: State<AppState>) {
+    state.pause.store(true, Ordering::SeqCst);
+    let mut s = state.status.lock();
+    if let Some(p) = s.as_mut() {
+        p.paused = true;
+        let _ = app.emit("scan-progress", p.clone());
+    }
+}
+
+/// Resumes a paused scan.
+#[tauri::command]
+pub fn resume_scan(app: AppHandle, state: State<AppState>) {
+    state.pause.store(false, Ordering::SeqCst);
+    let mut s = state.status.lock();
+    if let Some(p) = s.as_mut() {
+        p.paused = false;
+        let _ = app.emit("scan-progress", p.clone());
+    }
 }
 
 #[tauri::command]
@@ -246,6 +264,20 @@ fn last_report(state: &State<AppState>) -> Option<ScanReport> {
 
 /// Manual owner/category/note labels outrank every automatic signal.
 fn apply_user_overrides(report: &mut ScanReport, db: &db::Db) {
+    apply_manual_overrides(report, db);
+    // Community rules only fill owners that nothing else found.
+    let downloaded = db.get_setting("communityRules");
+    let rules = crate::community::effective_rules(downloaded.as_deref());
+    crate::community::apply(report, &rules);
+    // Folders moved by DFM are junctions now - keep the flag fresh.
+    for f in &mut report.folders {
+        if !f.is_link && crate::mover::is_link(Path::new(&f.path)) {
+            f.is_link = true;
+        }
+    }
+}
+
+fn apply_manual_overrides(report: &mut ScanReport, db: &db::Db) {
     let overrides = db.user_overrides();
     if overrides.is_empty() {
         return;
@@ -326,16 +358,24 @@ pub fn get_dashboard(state: State<AppState>) -> DashboardData {
         for f in &r.folders {
             match f.risk.as_str() {
                 "green" => {
-                    data.green_bytes += f.size_bytes;
                     data.green_count += 1;
+                    // Container rows carry their children's bytes - skip
+                    // them in totals to avoid double counting.
+                    if !f.is_container {
+                        data.green_bytes += f.size_bytes;
+                    }
                 }
                 "red" => {
-                    data.red_bytes += f.size_bytes;
                     data.red_count += 1;
+                    if !f.is_container {
+                        data.red_bytes += f.size_bytes;
+                    }
                 }
                 _ => {
-                    data.yellow_bytes += f.size_bytes;
                     data.yellow_count += 1;
+                    if !f.is_container {
+                        data.yellow_bytes += f.size_bytes;
+                    }
                 }
             }
         }
@@ -353,14 +393,51 @@ pub fn get_dashboard(state: State<AppState>) -> DashboardData {
     data
 }
 
-#[tauri::command]
-pub fn list_installed_apps() -> Vec<InstalledApp> {
-    crate::registry_apps::list_installed_apps()
+pub(crate) fn app_key(a: &InstalledApp) -> String {
+    a.name.trim().to_lowercase()
+}
+
+/// Adds `is_game` / `is_new` / `first_seen_at` to a freshly read app list.
+fn annotate_apps(db: &db::Db, mut apps: Vec<InstalledApp>) -> Vec<InstalledApp> {
+    let seen = db.seen_apps();
+    let last: i64 = db
+        .get_setting("appsSeenAt")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    for a in &mut apps {
+        a.is_game = crate::gamedetect::is_game(a);
+        match seen.get(&app_key(a)) {
+            Some(&t) => {
+                a.first_seen_at = if t > 0 { Some(t) } else { None };
+                a.is_new = t > 0 && t == last;
+            }
+            // Installed after the last scan (but DFM has a baseline).
+            None => a.is_new = !seen.is_empty(),
+        }
+    }
+    apps
 }
 
 #[tauri::command]
-pub fn list_store_apps() -> Vec<InstalledApp> {
-    crate::registry_apps::list_store_apps()
+pub async fn list_installed_apps(state: State<'_, AppState>) -> Result<Vec<InstalledApp>, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        annotate_apps(&db, crate::registry_apps::list_installed_apps())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_store_apps(state: State<AppState>) -> Vec<InstalledApp> {
+    annotate_apps(&state.db, crate::registry_apps::list_store_apps())
+}
+
+/// Games known to Steam/Epic launchers - real names + install dirs,
+/// used for ownership matching and the Games tab.
+#[tauri::command]
+pub fn list_launcher_games(state: State<AppState>) -> Vec<InstalledApp> {
+    annotate_apps(&state.db, crate::registry_apps::list_launcher_games())
 }
 
 /// Opens a folder in the OS file manager. Read-only operation.
@@ -392,6 +469,611 @@ pub fn open_path(path: String) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Community language packs live in `<data_dir>/langs/<id>.json`.
+fn langs_dir(state: &State<AppState>) -> PathBuf {
+    state.data_dir.join("langs")
+}
+
+/// Lists custom language packs dropped into the langs folder. The display
+/// label comes from the file's optional "_label" key, else the file stem.
+#[tauri::command]
+pub fn list_custom_languages(state: State<AppState>) -> Vec<CustomLang> {
+    let dir = langs_dir(&state);
+    let rd = match std::fs::read_dir(&dir) {
+        Ok(r) => r,
+        Err(_) => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.extension().and_then(|x| x.to_str()) != Some("json") {
+            continue;
+        }
+        let id = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        if id.is_empty() || id.ends_with(".template") {
+            continue;
+        }
+        let label = std::fs::read_to_string(&p)
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v["_label"].as_str().map(|s| s.to_string()))
+            .unwrap_or_else(|| id.clone());
+        out.push(CustomLang { id, label });
+    }
+    out
+}
+
+/// Loads one custom language pack. `id` is the file stem; path separators
+/// and dots are rejected so the id can never escape the langs dir.
+#[tauri::command]
+pub fn load_custom_language(
+    state: State<AppState>,
+    id: String,
+) -> Option<std::collections::HashMap<String, String>> {
+    if id.is_empty() || id.contains(['/', '\\', '.']) {
+        return None;
+    }
+    let p = langs_dir(&state).join(format!("{}.json", id));
+    let s = std::fs::read_to_string(&p).ok()?;
+    let v: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&s).ok()?;
+    Some(
+        v.into_iter()
+            .filter(|(k, _)| !k.starts_with('_'))
+            .filter_map(|(k, v)| v.as_str().map(|x| (k, x.to_string())))
+            .collect(),
+    )
+}
+
+/// Creates the langs folder, drops an English template file there, and
+/// opens it in Explorer. This is how users contribute translations.
+#[tauri::command]
+pub fn open_langs_folder(state: State<AppState>) -> Result<(), String> {
+    let dir = langs_dir(&state);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let tpl = dir.join("en.template.json");
+    if !tpl.exists() {
+        std::fs::write(&tpl, include_str!("../../src/locales/en.json"))
+            .map_err(|e| e.to_string())?;
+    }
+    open_path(dir.to_string_lossy().to_string())
+}
+
+/// Private folders configured by the user (lowercase trimmed path -> mode).
+fn private_map(db: &db::Db) -> std::collections::HashMap<String, String> {
+    db.get_setting("privateFolders")
+        .and_then(|v| serde_json::from_str::<Vec<serde_json::Value>>(&v).ok())
+        .map(|list| {
+            list.iter()
+                .filter_map(|o| {
+                    Some((
+                        o["path"].as_str()?.trim_end_matches('\\').to_lowercase(),
+                        o["mode"].as_str()?.to_string(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// All known installed applications: registry uninstall entries, Store
+/// packages, launcher games, and user-registered custom/portable apps.
+fn gather_apps(db: &db::Db) -> Vec<crate::types::InstalledApp> {
+    let mut apps = registry_apps::list_installed_apps();
+    apps.extend(registry_apps::list_store_apps());
+    apps.extend(registry_apps::list_launcher_games());
+    if let Some(v) = db.get_setting("customApps") {
+        if let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(&v) {
+            for o in list {
+                let loc = o["path"].as_str().map(|s| s.to_string());
+                let name = o["name"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+                    .or_else(|| {
+                        loc.as_deref().and_then(|l| {
+                            l.trim_end_matches('\\')
+                                .rsplit('\\')
+                                .next()
+                                .map(|s| s.to_string())
+                        })
+                    });
+                if let (Some(name), Some(_)) = (name, &loc) {
+                    apps.push(crate::types::InstalledApp {
+                        name,
+                        publisher: o["publisher"].as_str().map(|s| s.to_string()),
+                        version: None,
+                        install_location: loc,
+                        uninstall_command: None,
+                        estimated_size_bytes: None,
+                        registry_key: None,
+                        install_date: None,
+                        kind: "desktop".to_string(),
+                        note: None,
+is_game: false, is_new: false, first_seen_at: None,
+                    });
+                }
+            }
+        }
+    }
+    apps
+}
+
+/// Extra data roots attached to user-registered custom apps:
+/// `appdata_path` / `documents_path` -> app name. The scanner merges
+/// these into the app-roots map so a registered portable app's data
+/// folders are measured and attributed to it.
+fn custom_aux_roots(db: &db::Db) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    let Some(v) = db.get_setting("customApps") else {
+        return out;
+    };
+    let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(&v) else {
+        return out;
+    };
+    for o in &list {
+        let name = o["name"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .or_else(|| {
+                o["path"].as_str().and_then(|l| {
+                    l.trim_end_matches('\\')
+                        .rsplit('\\')
+                        .next()
+                        .map(|s| s.to_string())
+                })
+            });
+        let Some(name) = name else { continue };
+        for key in ["appdata_path", "documents_path"] {
+            if let Some(p) = o[key].as_str().filter(|s| !s.is_empty()) {
+                out.insert(
+                    p.replace('/', "\\").trim_end_matches('\\').to_lowercase(),
+                    name.clone(),
+                );
+            }
+        }
+    }
+    out
+}
+
+/// Normalized lowercase install path -> app name, used by the scanner to
+/// treat known app/game directories as single measured units.
+fn app_root_map(apps: &[crate::types::InstalledApp]) -> std::collections::HashMap<String, String> {
+    apps.iter()
+        .filter_map(|a| {
+            a.install_location.as_deref().map(|l| {
+                (
+                    l.replace('/', "\\").trim_end_matches('\\').to_lowercase(),
+                    a.name.clone(),
+                )
+            })
+        })
+        .filter(|(p, _)| p.len() > 5)
+        .collect()
+}
+
+/// On-demand TreeSize-style browse of one directory: its direct children
+/// with recursive sizes, computed on a blocking worker. Refuses to open
+/// private folders and never lists private children. Read-only.
+#[tauri::command]
+pub async fn list_dir_children(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<Vec<scanner::DirChild>, String> {
+    let private = private_map(&state.db);
+    let norm = path.trim_end_matches(['\\', '/']).to_lowercase();
+    // The folder itself may be private (its contents stay hidden), or sit
+    // inside a private folder.
+    if private
+        .keys()
+        .any(|p| norm == *p || norm.starts_with(&format!("{}\\", p)))
+    {
+        return Err("private folder".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let app2 = app.clone();
+        let for_path = path.clone();
+        scanner::list_children(std::path::Path::new(&path), &private, &move |p| {
+            let _ = app2.emit(
+                "dtree-progress",
+                serde_json::json!({ "for": for_path, "path": p.to_string_lossy() }),
+            );
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Recursive size tree for the Directory Tree page's treemap: one walk
+/// returns every descendant size, so block drilling needs no re-measure.
+#[tauri::command]
+pub async fn dir_tree(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<scanner::TreeNode, String> {
+    let private = private_map(&state.db);
+    let norm = path.trim_end_matches(['\\', '/']).to_lowercase();
+    if private
+        .keys()
+        .any(|p| norm == *p || norm.starts_with(&format!("{}\\", p)))
+    {
+        return Err("private folder".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let app2 = app.clone();
+        let for_path = path.clone();
+        Ok(scanner::measure_tree(
+            std::path::Path::new(&path),
+            &private,
+            &move |p| {
+                let _ = app2.emit(
+                    "dtree-progress",
+                    serde_json::json!({ "for": for_path, "path": p.to_string_lossy() }),
+                );
+            },
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Uninstall-registry entries whose install dir AND uninstaller are
+/// gone - orphan leftovers offered for (future) cleanup. Read-only.
+#[tauri::command]
+pub async fn list_registry_orphans() -> Result<Vec<InstalledApp>, String> {
+    tauri::async_runtime::spawn_blocking(crate::registry_apps::list_registry_orphans)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The interactive (console) user's profile path - NOT the elevated
+/// admin account that USERPROFILE points to when run-as-admin. Asked
+/// from WMI via PowerShell; falls back to the env profile.
+#[tauri::command]
+pub async fn get_primary_profile() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(crate::platform::windows::primary_profile)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Runs the app's own uninstaller exactly as recorded in the registry -
+/// same "invoke vendor uninstall" step Geek Uninstaller performs first.
+/// The spawned process is detached; its window belongs to the vendor.
+#[tauri::command]
+pub async fn uninstall_app(uninstall_command: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw = uninstall_command.trim().to_string();
+        if raw.is_empty() {
+            return Err("no uninstall command".to_string());
+        }
+        // cmd /C passes the recorded command line verbatim - quoted exe
+        // paths and MSI `MsiExec /X{GUID}` forms both work.
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &raw])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Configured move target root (Settings -> "Move target folder").
+fn move_target(state: &State<AppState>) -> Result<PathBuf, String> {
+    let t = state.db.get_setting("moveTarget").unwrap_or_default();
+    let t = t.trim().trim_end_matches(['\\', '/']).to_string();
+    if t.is_empty() {
+        return Err("no_target: choose a move target folder first".to_string());
+    }
+    Ok(PathBuf::from(t))
+}
+
+fn profiles_and_primary() -> (Vec<PathBuf>, PathBuf) {
+    (
+        platform::windows::user_profiles(),
+        PathBuf::from(platform::windows::primary_profile()),
+    )
+}
+
+/// Dry run for the move dialog: where the folder would go, its size,
+/// whether it is in use and which programs are running from it.
+#[tauri::command]
+pub async fn get_move_plan(
+    state: State<'_, AppState>,
+    path: String,
+    install_location: Option<String>,
+) -> Result<crate::mover::MovePlan, String> {
+    let target = move_target(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let src = PathBuf::from(path.trim_end_matches(['\\', '/']));
+        let (profiles, primary) = profiles_and_primary();
+        crate::mover::plan(
+            &src,
+            &target,
+            &profiles,
+            &primary,
+            install_location.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Moves a folder to the configured target drive (mirroring its
+/// C:\ structure) and leaves a directory junction at the original path,
+/// so programs keep reading and writing it as before. See `mover.rs`
+/// for the rollback-safe order of operations.
+#[tauri::command]
+pub async fn move_folder_link(
+    state: State<'_, AppState>,
+    path: String,
+    owner: Option<String>,
+) -> Result<crate::mover::MovedItem, String> {
+    let target = move_target(&state)?;
+    let db = state.db.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let src = PathBuf::from(path.trim_end_matches(['\\', '/']));
+        let (profiles, primary) = profiles_and_primary();
+        let dest = crate::mover::mirror_dest(&src, &target, &profiles, &primary);
+        let (files, bytes, leftover) = crate::mover::move_with_junction(&src, &dest)?;
+        let item = crate::mover::MovedItem {
+            original: src.to_string_lossy().to_string(),
+            target: dest.to_string_lossy().to_string(),
+            size_bytes: bytes,
+            file_count: files,
+            moved_at: now_secs(),
+            owner: owner.unwrap_or_default(),
+            leftover,
+            ok: true,
+        };
+        db.add_moved(
+            &item.original,
+            &item.target,
+            item.size_bytes,
+            item.file_count,
+            item.moved_at,
+            &item.owner,
+            &item.leftover,
+        );
+        Ok::<_, String>(item)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    refresh_manifest(&state);
+    // Reflect the new state in the cached report.
+    if let Some(r) = state.last.lock().as_mut() {
+        for f in &mut r.folders {
+            if f.path.eq_ignore_ascii_case(&res.original) {
+                f.is_link = true;
+            }
+        }
+    }
+    Ok(res)
+}
+
+/// Everything DFM has moved, with a live health check of each junction.
+#[tauri::command]
+pub fn list_moved_items(state: State<AppState>) -> Vec<crate::mover::MovedItem> {
+    // Keep the on-drive manifest current (also backfills moves made
+    // before the manifest existed).
+    refresh_manifest(&state);
+    state
+        .db
+        .list_moved()
+        .into_iter()
+        .map(
+            |(original, target, size_bytes, file_count, moved_at, owner, leftover)| {
+                let ok = crate::mover::is_link(Path::new(&original)) && Path::new(&target).is_dir();
+                let leftover = if !leftover.is_empty() && Path::new(&leftover).exists() {
+                    leftover
+                } else {
+                    String::new()
+                };
+                crate::mover::MovedItem {
+                    original,
+                    target,
+                    size_bytes,
+                    file_count,
+                    moved_at,
+                    owner,
+                    leftover,
+                    ok,
+                }
+            },
+        )
+        .collect()
+}
+
+/// Moves a previously moved folder back to C: and removes the junction.
+#[tauri::command]
+pub async fn restore_moved_item(
+    state: State<'_, AppState>,
+    original: String,
+) -> Result<(), String> {
+    let target = state
+        .db
+        .list_moved()
+        .into_iter()
+        .find(|m| m.0.eq_ignore_ascii_case(&original))
+        .map(|m| m.1)
+        .or_else(|| {
+            std::fs::read_link(&original)
+                .ok()
+                .map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string())
+        })
+        .ok_or("this folder was not moved by DFM")?;
+    let orig = original.clone();
+    let target_for_manifest = target.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::mover::restore(Path::new(&orig), Path::new(&target))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    state.db.remove_moved(&original);
+    if let Ok(root) = move_target(&state) {
+        crate::relink::forget_in_manifest(&root, &target_for_manifest);
+    }
+    if let Some(r) = state.last.lock().as_mut() {
+        for f in &mut r.folders {
+            if f.path.eq_ignore_ascii_case(&original) {
+                f.is_link = false;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Forgets a moved-item record whose junction is gone (manual cleanup).
+#[tauri::command]
+pub fn forget_moved_item(state: State<AppState>, original: String) {
+    state.db.remove_moved(&original);
+}
+
+#[derive(serde::Serialize)]
+pub struct ExeIdentity {
+    pub product_name: String,
+    pub publisher: String,
+    pub folder: String,
+}
+
+/// Reads ProductName/CompanyName from an .exe the user picked, so a
+/// folder can be attributed to it manually.
+#[tauri::command]
+pub fn identify_exe(path: String) -> Result<ExeIdentity, String> {
+    let p = PathBuf::from(&path);
+    if !p.is_file() {
+        return Err("file not found".to_string());
+    }
+    let stem = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let (product, company) = identify::version_info(&p).unwrap_or_default();
+    Ok(ExeIdentity {
+        product_name: if product.trim().is_empty() {
+            stem
+        } else {
+            product
+        },
+        publisher: company,
+        folder: p
+            .parent()
+            .map(|d| d.to_string_lossy().to_string())
+            .unwrap_or_default(),
+    })
+}
+
+/// Built-in publisher database for the Settings list.
+#[tauri::command]
+pub fn list_builtin_publishers() -> Vec<(String, Vec<String>)> {
+    crate::publishers::builtin_list()
+}
+
+#[derive(serde::Serialize)]
+pub struct CommunityInfo {
+    pub builtin_count: usize,
+    pub downloaded_count: usize,
+    pub downloaded_at: i64,
+    pub downloaded_version: String,
+}
+
+/// Stores a freshly downloaded community rules file (validated first).
+#[tauri::command]
+pub fn set_community_rules(state: State<AppState>, json: String) -> Result<usize, String> {
+    let f = crate::community::parse(&json)?;
+    state.db.set_setting("communityRules", &json);
+    state
+        .db
+        .set_setting("communityRulesAt", &now_secs().to_string());
+    // Re-apply to the cached report right away.
+    let rules = crate::community::effective_rules(Some(&json));
+    if let Some(r) = state.last.lock().as_mut() {
+        crate::community::apply(r, &rules);
+    }
+    Ok(f.rules.len())
+}
+
+#[tauri::command]
+pub fn community_rules_info(state: State<AppState>) -> CommunityInfo {
+    let builtin = crate::community::parse(crate::community::BUILTIN)
+        .map(|f| f.rules.len())
+        .unwrap_or(0);
+    let dl = state
+        .db
+        .get_setting("communityRules")
+        .and_then(|j| crate::community::parse(&j).ok());
+    CommunityInfo {
+        builtin_count: builtin,
+        downloaded_count: dl.as_ref().map(|f| f.rules.len()).unwrap_or(0),
+        downloaded_at: state
+            .db
+            .get_setting("communityRulesAt")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0),
+        downloaded_version: dl.and_then(|f| f.updated).unwrap_or_default(),
+    }
+}
+
+/// Geek-Uninstaller-style relation probing for one app: data-zone
+/// folders, registry keys and Inno uninstall-log paths that belong to
+/// it. Read-only - analysis and future cleanup only.
+#[tauri::command]
+pub async fn get_app_relations(
+    app: crate::types::InstalledApp,
+) -> Result<Vec<crate::related::AppRelation>, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::related::app_relations(&app))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Shows (or focuses) the Treemap pop-out window. The window itself is
+/// declared in tauri.conf.json and created hidden at startup - runtime
+/// WebviewWindow creation produced a dead, unclosable white window on
+/// this machine, so we only ever show/hide the prebuilt one.
+#[tauri::command]
+pub fn open_treemap_window(app: AppHandle) -> Result<(), String> {
+    let w = app
+        .get_webview_window("treemap")
+        .ok_or_else(|| "treemap window missing".to_string())?;
+    let _ = w.show();
+    let _ = w.unminimize();
+    let _ = w.set_focus();
+    Ok(())
+}
+
+/// Whether the Treemap pop-out window is currently visible.
+#[tauri::command]
+pub fn treemap_window_exists(app: AppHandle) -> bool {
+    app.get_webview_window("treemap")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false)
+}
+
+/// Hides the pop-out Treemap window (same as pressing its X - it stays
+/// alive in the background so re-opening is instant).
+#[tauri::command]
+pub fn close_treemap_window(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("treemap") {
+        let _ = w.hide();
+        // hide() does not fire CloseRequested, so notify the main
+        // window ourselves - it restores the inline panel.
+        let _ = app.emit("treemap-closed", ());
+    }
 }
 
 /// Opens an external http(s) URL in the default browser.
@@ -529,6 +1211,16 @@ pub fn get_lookup_result(state: State<AppState>, query: String) -> Option<Lookup
         })
 }
 
+/// Offline identification of portable/unregistered folders: reads exe
+/// VERSIONINFO, Steam manifests and package.json/uproject files. Runs in a
+/// blocking worker so the UI stays responsive; no network access.
+#[tauri::command]
+pub async fn identify_folders(paths: Vec<String>) -> Vec<identify::FolderIdentity> {
+    tauri::async_runtime::spawn_blocking(move || identify::identify_folders(&paths))
+        .await
+        .unwrap_or_default()
+}
+
 #[tauri::command]
 pub fn save_lookup_result(
     state: State<AppState>,
@@ -552,4 +1244,212 @@ pub fn save_lookup_result(
         &source,
         now,
     );
+}
+
+// ------------------------------------------------------------------
+// Uninstall + leftovers
+
+/// Is the app still installed? Used while the vendor uninstaller runs:
+/// gone from the registry (or its install dir vanished for launcher games).
+#[tauri::command]
+pub async fn is_app_installed(app: InstalledApp) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(k) = app.registry_key.as_deref() {
+            return registry_apps::list_installed_apps()
+                .iter()
+                .any(|a| a.registry_key.as_deref() == Some(k));
+        }
+        app.install_location
+            .as_deref()
+            .map(|l| Path::new(l).is_dir())
+            .unwrap_or(false)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Folders + registry keys the app left behind (read-only probe).
+#[tauri::command]
+pub async fn get_leftovers(app: InstalledApp) -> Result<Vec<crate::uninstall::Leftover>, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::uninstall::leftovers(&app))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Deletes `delete` (folders -> Recycle Bin, registry -> .reg backup
+/// first) and moves `keep` to `<keep_root>\<App name>` with an info file.
+#[tauri::command]
+pub async fn cleanup_leftovers(
+    state: State<'_, AppState>,
+    app: InstalledApp,
+    delete: Vec<crate::uninstall::Leftover>,
+    keep: Vec<crate::uninstall::Leftover>,
+    keep_root: Option<String>,
+) -> Result<crate::uninstall::CleanupReport, String> {
+    let backup = state.data_dir.join("registry-backups");
+    let rep = tauri::async_runtime::spawn_blocking(move || {
+        crate::uninstall::apply(
+            &app,
+            &delete,
+            &keep,
+            keep_root.as_deref().map(Path::new),
+            &backup,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    // Deleted/kept folders disappear from the cached report.
+    if let Some(r) = state.last.lock().as_mut() {
+        let gone: Vec<String> = rep
+            .deleted
+            .iter()
+            .chain(rep.kept.iter())
+            .map(|p| p.to_lowercase())
+            .collect();
+        for f in &mut r.folders {
+            let l = f.path.to_lowercase();
+            if gone.iter().any(|g| l == *g || l.starts_with(&format!("{}\\", g))) {
+                f.exists = false;
+            }
+        }
+    }
+    Ok(rep)
+}
+
+// ------------------------------------------------------------------
+// Re-link after Windows reinstall
+
+fn refresh_manifest(state: &State<AppState>) {
+    let Ok(root) = move_target(state) else {
+        return;
+    };
+    let items = list_moved_items_inner(&state.db);
+    crate::relink::write_manifest(&root, &items, Path::new(&platform::windows::primary_profile()));
+}
+
+fn list_moved_items_inner(db: &db::Db) -> Vec<crate::mover::MovedItem> {
+    db.list_moved()
+        .into_iter()
+        .map(
+            |(original, target, size_bytes, file_count, moved_at, owner, leftover)| {
+                let ok = crate::mover::is_link(Path::new(&original)) && Path::new(&target).is_dir();
+                crate::mover::MovedItem {
+                    original,
+                    target,
+                    size_bytes,
+                    file_count,
+                    moved_at,
+                    owner,
+                    leftover,
+                    ok,
+                }
+            },
+        )
+        .collect()
+}
+
+/// Reads `DataFilesMagic-links.json` from `root` (default: the move
+/// target) and reports which junctions can be re-created.
+#[tauri::command]
+pub async fn scan_relink(
+    state: State<'_, AppState>,
+    root: Option<String>,
+) -> Result<Vec<crate::relink::RelinkItem>, String> {
+    let root = match root.filter(|r| !r.trim().is_empty()) {
+        Some(r) => PathBuf::from(r.trim_end_matches(['\\', '/'])),
+        None => move_target(&state)?,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::relink::scan(&root, Path::new(&platform::windows::primary_profile()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(serde::Serialize)]
+pub struct RelinkResult {
+    pub original: String,
+    pub ok: bool,
+    pub message: String,
+}
+
+/// Re-creates junctions `original -> target` and records them as moved
+/// items again. `replace_existing` renames fresh data aside (never deletes).
+#[tauri::command]
+pub async fn relink_items(
+    state: State<'_, AppState>,
+    items: Vec<crate::relink::RelinkItem>,
+    replace_existing: bool,
+) -> Result<Vec<RelinkResult>, String> {
+    let db = state.db.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        items
+            .into_iter()
+            .map(|it| {
+                let r = crate::relink::relink_one(
+                    Path::new(&it.original),
+                    Path::new(&it.target),
+                    replace_existing,
+                );
+                if r.is_ok() {
+                    db.add_moved(
+                        &it.original,
+                        &it.target,
+                        it.size_bytes,
+                        it.file_count,
+                        if it.moved_at > 0 { it.moved_at } else { now_secs() },
+                        &it.owner,
+                        "",
+                    );
+                }
+                match r {
+                    Ok(m) => RelinkResult { original: it.original, ok: true, message: m },
+                    Err(e) => RelinkResult { original: it.original, ok: false, message: e },
+                }
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    refresh_manifest(&state);
+    Ok(res)
+}
+
+// ------------------------------------------------------------------
+// Portable discovery + online identification
+
+#[tauri::command]
+pub async fn discover_portables(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::discover::PortableFound>, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if !platform::is_windows() {
+            return Vec::new();
+        }
+        let apps = gather_apps(&db);
+        let extra: Vec<String> = db
+            .get_setting("portableRoots")
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default();
+        crate::discover::discover(&apps, &extra)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Identifies names via Steam/Wikipedia search (only the cleaned name is
+/// sent). Disabled when the `onlineLookup` setting is "0".
+#[tauri::command]
+pub async fn online_identify(
+    state: State<'_, AppState>,
+    names: Vec<String>,
+) -> Result<Vec<crate::discover::OnlineHit>, String> {
+    if state.db.get_setting("onlineLookup").as_deref() == Some("0") {
+        return Ok(Vec::new());
+    }
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::discover::lookup(&db, &names))
+        .await
+        .map_err(|e| e.to_string())
 }

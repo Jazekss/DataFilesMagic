@@ -94,10 +94,18 @@ export function DataTable<T>({
     startX: number;
     startW: number;
   } | null>(null);
-  // Drag-reorder was unstable next to column resize - columns are moved
-  // via the header menu ("Move left/right") instead.
   const wrapRef = useRef<HTMLDivElement>(null);
   const [wrapW, setWrapW] = useState(0);
+  // Virtualized rows: only the visible slice is rendered into the DOM so
+  // reports with 10k+ folders stay fast (scroll, resize, re-render).
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewH, setViewH] = useState(0);
+  const [rowH, setRowH] = useState(26);
+  const [reorderSrc, setReorderSrc] = useState<string | null>(null);
+  const [dropSide, setDropSide] = useState<{
+    id: string;
+    side: "left" | "right";
+  } | null>(null);
   const [sort, setSort] = useState<{ col: string; dir: "asc" | "desc" } | null>(
     null,
   );
@@ -145,16 +153,34 @@ export function DataTable<T>({
     });
   }, [rows, sort, columns]);
 
-  // Track the scroll container's width so the table can exactly fill it
+  // Track the scroll container's size so the table can exactly fill it
   // (a spacer column absorbs the remainder - resizing one column never
-  // redistributes space into the others, like Windows Explorer).
+  // redistributes space into the others, like Windows Explorer). Also
+  // resolves the real row height (density-dependent) for virtualization.
   useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setWrapW(el.clientWidth));
+    const measure = () => {
+      setWrapW(el.clientWidth);
+      setViewH(el.clientHeight);
+      const h = parseFloat(
+        getComputedStyle(el).getPropertyValue("--row-h"),
+      );
+      if (h > 0) setRowH(h);
+    };
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
-    setWrapW(el.clientWidth);
-    return () => ro.disconnect();
+    // Density switches flip --row-h on :root without resizing the table.
+    const mo = new MutationObserver(measure);
+    mo.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-density"],
+    });
+    measure();
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+    };
   }, []);
 
   // Load persisted prefs on mount.
@@ -260,17 +286,40 @@ export function DataTable<T>({
     };
   }, [drag, columns, tableId]);
 
-  // ----- move column via header menu (stable alternative to drag) -----
-  const moveCol = useCallback(
-    (colId: string, delta: -1 | 1) => {
+  // ----- drag-to-reorder -----
+  const onHeaderDragStart = useCallback(
+    (e: React.DragEvent, id: string) => {
+      if (drag) {
+        e.preventDefault();
+        return;
+      }
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/x-dfm-col", id);
+      e.dataTransfer.dropEffect = "move";
+      setReorderSrc(id);
+    },
+    [drag],
+  );
+
+  const onHeaderDrop = useCallback(
+    (e: React.DragEvent, targetId: string) => {
+      e.preventDefault();
+      const src = e.dataTransfer.getData("text/x-dfm-col") || reorderSrc;
+      const side = dropSide?.id === targetId ? dropSide.side : "left";
+      setReorderSrc(null);
+      setDropSide(null);
+      if (!src || src === targetId) return;
       const ordered = [...cols];
-      const from = ordered.findIndex((c) => c.def.id === colId);
-      const to = from + delta;
-      if (from < 0 || to < 0 || to >= ordered.length) return;
-      [ordered[from], ordered[to]] = [ordered[to], ordered[from]];
+      const from = ordered.findIndex((c) => c.def.id === src);
+      let to = ordered.findIndex((c) => c.def.id === targetId);
+      if (from < 0 || to < 0) return;
+      if (side === "right") to += 1;
+      const [moved] = ordered.splice(from, 1);
+      if (from < to) to -= 1;
+      ordered.splice(to, 0, moved);
       ordered.forEach((c, i) => persist(c.def.id, { order: i }));
     },
-    [cols, persist],
+    [cols, reorderSrc, dropSide, persist],
   );
 
   // ----- header context menu -----
@@ -312,18 +361,6 @@ export function DataTable<T>({
         },
         { separator: true },
         {
-          label: t("colmenu.moveLeft"),
-          disabled: cols.findIndex((c) => c.def.id === colId) <= 0,
-          onClick: () => moveCol(colId, -1),
-        },
-        {
-          label: t("colmenu.moveRight"),
-          disabled:
-            cols.findIndex((c) => c.def.id === colId) >= cols.length - 1,
-          onClick: () => moveCol(colId, 1),
-        },
-        { separator: true },
-        {
           label: t("colmenu.resetWidth"),
           disabled: !prefs[colId]?.width,
           onClick: () => persist(colId, { width: 0 }),
@@ -357,6 +394,26 @@ export function DataTable<T>({
   const spacerTh = <th key="__spacer" className="spacer-th" />;
   const spacerTd = <td key="__spacer" className="spacer-td" />;
 
+  // Visible row window: pad rows keep the scrollbar at the true height.
+  const OVERSCAN = 8;
+  const rowCount = sortedRows.length;
+  const startIdx = Math.max(0, Math.floor(scrollTop / rowH) - OVERSCAN);
+  const endIdx = Math.min(
+    rowCount,
+    Math.ceil((scrollTop + viewH) / rowH) + OVERSCAN,
+  );
+  const topPad = startIdx * rowH;
+  const botPad = Math.max(0, (rowCount - endIdx) * rowH);
+  const slice = sortedRows.slice(startIdx, endIdx);
+  const padTd = (h: number) => (
+    <tr aria-hidden="true">
+      <td
+        colSpan={visibleCols.length + 1}
+        style={{ height: h, padding: 0, borderBottom: "none" }}
+      />
+    </tr>
+  );
+
   return (
     <div
       className={"panel" + (expanded ? " expanded" : "")}
@@ -387,8 +444,13 @@ export function DataTable<T>({
         ref={wrapRef}
         className="table-wrap"
         style={maxHeight && !expanded ? { maxHeight } : undefined}
+        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
       >
-        <table className="dtable" style={{ width: tableW }}>
+        <table
+          className="dtable"
+          data-ctx={contextMenu ? "1" : undefined}
+          style={{ width: tableW }}
+        >
           <colgroup>
             {visibleCols.flatMap((c, i) =>
               i === spacerBeforeIndex && spacerW > 0
@@ -408,8 +470,40 @@ export function DataTable<T>({
                       (i === visibleCols.length - 1 && c.def.stickyRight
                         ? "sticky-right "
                         : "") +
-                      (sort?.col === c.def.id ? "sorted" : "")
+                      (sort?.col === c.def.id ? "sorted" : "") +
+                      (dropSide?.id === c.def.id ? `drop-${dropSide.side}` : "")
                     }
+                    draggable
+                    onDragStart={(e) => {
+                      if ((e.target as HTMLElement).closest(".col-resizer")) {
+                        e.preventDefault();
+                        return;
+                      }
+                      onHeaderDragStart(e, c.def.id);
+                    }}
+                    onDragOver={(e) => {
+                      if (!reorderSrc || reorderSrc === c.def.id) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      const rect = (
+                        e.currentTarget as HTMLElement
+                      ).getBoundingClientRect();
+                      const side =
+                        e.clientX > rect.left + rect.width / 2
+                          ? "right"
+                          : "left";
+                      setDropSide({ id: c.def.id, side });
+                    }}
+                    onDragLeave={() =>
+                      setDropSide((cur) =>
+                        cur?.id === c.def.id ? null : cur,
+                      )
+                    }
+                    onDrop={(e) => onHeaderDrop(e, c.def.id)}
+                    onDragEnd={() => {
+                      setReorderSrc(null);
+                      setDropSide(null);
+                    }}
                     onContextMenu={(e) => headerMenu(e, c.def.id)}
                     onClick={(e) => {
                       if ((e.target as HTMLElement).closest(".col-resizer"))
@@ -460,7 +554,8 @@ export function DataTable<T>({
                 </td>
               </tr>
             )}
-            {sortedRows.map((row) => (
+            {topPad > 0 && padTd(topPad)}
+            {slice.map((row) => (
               <tr
                 key={rowKey(row)}
                 className={rowClassName?.(row)}
@@ -498,6 +593,7 @@ export function DataTable<T>({
                   spacerTd}
               </tr>
             ))}
+            {botPad > 0 && padTd(botPad)}
           </tbody>
         </table>
       </div>

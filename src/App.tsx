@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow, PhysicalSize, PhysicalPosition } from "@tauri-apps/api/window";
 import type { DriveInfo, PageId, PlatformInfo } from "./types";
-import { getDrives, getPlatformInfo, getSetting, isTauri, setSetting } from "./lib/api";
+import { getDrives, getPlatformInfo, getSetting, isTauri, loadCustomLanguage, setSetting } from "./lib/api";
 import { I18nProvider, isLang } from "./lib/i18n";
 import { SettingsProvider, useSettings } from "./lib/settings";
 import {
@@ -12,6 +12,7 @@ import {
   watchSystemTheme,
 } from "./lib/theme";
 import { TitleBar } from "./components/TitleBar";
+import { Splash } from "./components/Splash";
 import { TopStrip } from "./components/TopStrip";
 import { Sidebar } from "./components/Sidebar";
 import { Dashboard } from "./pages/Dashboard";
@@ -19,12 +20,16 @@ import { Scan } from "./pages/Scan";
 import { AppsGames } from "./pages/AppsGames";
 import { AppDataPage } from "./pages/AppDataPage";
 import { LargeFiles } from "./pages/LargeFiles";
+import { DirTree } from "./pages/DirTree";
 import { UnknownFolders } from "./pages/UnknownFolders";
 import { Groups } from "./pages/Groups";
 import { SafeCleanup } from "./pages/SafeCleanup";
 import { Settings } from "./pages/Settings";
 import { useI18n } from "./lib/i18n";
 import { ContextMenu, type CtxItem, type CtxState } from "./components/ContextMenu";
+import { ScopeProvider } from "./lib/scopeFilter";
+import { FolderActionsHost } from "./components/FolderActions";
+import { syncCommunityRules } from "./lib/community";
 
 /** React-controlled inputs need the native setter + input event. */
 function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, v: string) {
@@ -87,6 +92,7 @@ const PAGE_IDS: PageId[] = [
   "apps",
   "appdata",
   "largefiles",
+  "dirtree",
   "unknown",
   "groups",
   "cleanup",
@@ -99,10 +105,15 @@ function Shell() {
   const [page, setPage] = useState<PageId>("dashboard");
   const [drives, setDrives] = useState<DriveInfo[]>([]);
   const [platform, setPlatform] = useState<PlatformInfo | null>(null);
+  // First-run splash shows once; the flag lives in settings storage.
+  const [splashSeen, setSplashSeen] = useState<boolean | null>(null);
 
   useEffect(() => {
     getDrives().then(setDrives);
     getPlatformInfo().then(setPlatform);
+    getSetting("splash_seen").then((v) => setSplashSeen(v === "1"));
+    // Community folder rules: daily download when online lookup is on.
+    syncCommunityRules().catch(() => {});
     // Restore the last page visited.
     getSetting("lastPage").then((v) => {
       if (v && PAGE_IDS.includes(v as PageId)) setPage(v as PageId);
@@ -122,9 +133,12 @@ function Shell() {
     getSetting("windowState").then((v) => {
       try {
         const s = JSON.parse(v || "");
-        if (s.w > 300 && s.h > 200) win.setSize(new PhysicalSize(s.w, s.h));
-        if (Number.isFinite(s.x) && s.x > -32000 && s.x < 32000)
-          win.setPosition(new PhysicalPosition(s.x, s.y));
+        // Restore normal bounds first, then maximize if needed.
+        if (s.normalW > 300 && s.normalH > 200) {
+          win.setSize(new PhysicalSize(s.normalW, s.normalH));
+          if (Number.isFinite(s.normalX) && s.normalX > -32000 && s.normalX < 32000)
+            win.setPosition(new PhysicalPosition(s.normalX, s.normalY));
+        }
         if (s.maximized) win.maximize();
       } catch {
         /* no saved state yet */
@@ -135,13 +149,14 @@ function Shell() {
         const maximized = await win.isMaximized();
         const size = await win.innerSize();
         const pos = await win.outerPosition();
+        // Always save normal bounds; when maximized, save the pre-maximize size.
         setSetting(
           "windowState",
           JSON.stringify({
-            w: size.width,
-            h: size.height,
-            x: pos.x,
-            y: pos.y,
+            normalW: size.width,
+            normalH: size.height,
+            normalX: pos.x,
+            normalY: pos.y,
             maximized,
           }),
         );
@@ -188,59 +203,92 @@ function Shell() {
       | null;
     if (input) {
       e.preventDefault();
+      // Clamp to viewport like the main menu does.
+      const x = Math.max(4, Math.min(e.clientX, window.innerWidth - 200 - 4));
+      const y = Math.max(4, Math.min(e.clientY, window.innerHeight - 180 - 4));
       setInputCtx({
-        x: e.clientX,
-        y: e.clientY,
+        x,
+        y,
         items: inputMenuItems(t, input),
       });
       return;
     }
-    if (!el.closest("td, th")) e.preventDefault();
+    // Selected text (e.g. inside the details modal) keeps the native
+    // menu so "Copy" works.
+    if (window.getSelection()?.toString()) return;
+    // Only cells/headers of tables that actually provide a menu
+    // (`.dtable[data-ctx]`) are left to it - everywhere else, including
+    // table-head free space and plain tables, the native menu is off.
+    if (!el.closest(".dtable[data-ctx] td, .dtable[data-ctx] th")) {
+      e.preventDefault();
+    }
   };
 
   // Highlight the drive chip while a drive scope is active on Dashboard.
   useEffect(() => {
     const h = (e: Event) => {
       const s = (e as CustomEvent<string>).detail;
-      setActiveDrive(/^[a-z]:\\/i.test(s) ? s : null);
+      setActiveDrive(/^[a-z]:\\/i.test(s) ? s : "all");
     };
     window.addEventListener("dfm:scope", h);
     return () => window.removeEventListener("dfm:scope", h);
   }, []);
 
+  // Cross-page navigation (e.g. "Open in Directory Tree" context menus).
+  useEffect(() => {
+    const h = (e: Event) => {
+      const p = (e as CustomEvent<string>).detail;
+      if (PAGE_IDS.includes(p as PageId)) setPage(p as PageId);
+    };
+    window.addEventListener("dfm:navigate", h);
+    return () => window.removeEventListener("dfm:navigate", h);
+  }, []);
+
   return (
-    <div className="app" onContextMenu={guardContextMenu}>
-      <TitleBar />
-      <TopStrip
-        drives={drives}
-        activeMount={activeDrive}
-        onDriveClick={(mount) => {
-          window.dispatchEvent(new CustomEvent("dfm:scope", { detail: mount }));
-          setPage("dashboard");
-        }}
-      />
-      {nonWindows && (
-        <div style={{ padding: "4px 10px", background: "var(--panel-2)", borderBottom: "1px solid var(--border)" }}>
-          <span className="mode-banner">{t("banner.demoMode")}</span>
+    <ScopeProvider>
+      <div className="app" onContextMenu={guardContextMenu}>
+        <TitleBar />
+        <TopStrip
+          drives={drives}
+          activeMount={activeDrive || "all"}
+          onDriveClick={(mount) => {
+            window.dispatchEvent(new CustomEvent("dfm:scope", { detail: mount }));
+            setPage("dashboard");
+          }}
+        />
+        {nonWindows && (
+          <div style={{ padding: "4px 10px", background: "var(--panel-2)", borderBottom: "1px solid var(--border)" }}>
+            <span className="mode-banner">{t("banner.demoMode")}</span>
+          </div>
+        )}
+        <div className="main">
+          <Sidebar page={page} onNavigate={setPage} />
+          <main className="content">
+            {page === "dashboard" && <Dashboard navigate={setPage} />}
+            {page === "scan" && <Scan />}
+            {page === "apps" && <AppsGames />}
+            {page === "appdata" && <AppDataPage />}
+            {page === "largefiles" && <LargeFiles />}
+            {page === "dirtree" && <DirTree />}
+            {page === "unknown" && <UnknownFolders />}
+            {page === "groups" && <Groups />}
+            {page === "cleanup" && <SafeCleanup />}
+            {page === "settings" && <Settings />}
+          </main>
         </div>
-      )}
-      <div className="main">
-        <Sidebar page={page} onNavigate={setPage} />
-        <main className="content">
-          {page === "dashboard" && <Dashboard navigate={setPage} />}
-          {page === "scan" && <Scan />}
-          {page === "apps" && <AppsGames />}
-          {page === "appdata" && <AppDataPage />}
-          {page === "largefiles" && <LargeFiles />}
-          {page === "unknown" && <UnknownFolders />}
-          {page === "groups" && <Groups />}
-          {page === "cleanup" && <SafeCleanup />}
-          {page === "settings" && <Settings />}
-        </main>
+        <div className="statusbar">{t("banner.analysisOnly")}</div>
+        <ContextMenu state={inputCtx} onClose={() => setInputCtx(null)} />
+        <FolderActionsHost />
+        {splashSeen === false && (
+          <Splash
+            onDone={() => {
+              setSetting("splash_seen", "1");
+              setSplashSeen(true);
+            }}
+          />
+        )}
       </div>
-      <div className="statusbar">{t("banner.analysisOnly")}</div>
-      <ContextMenu state={inputCtx} onClose={() => setInputCtx(null)} />
-    </div>
+    </ScopeProvider>
   );
 }
 
@@ -254,9 +302,19 @@ export default function App() {
 
 function ShellWithI18n() {
   const { settings } = useSettings();
-  const lang = isLang(settings.language) ? settings.language : "en";
+  const lang = settings.language || "en";
+  const [extra, setExtra] = useState<Record<string, string> | null>(null);
+  // Community packs: "file:<id>" loads messages from <app_data>/langs.
+  useEffect(() => {
+    if (lang.startsWith("file:")) {
+      loadCustomLanguage(lang.slice(5)).then(setExtra);
+    } else {
+      setExtra(null);
+    }
+  }, [lang]);
+  const effective = isLang(lang) || lang.startsWith("file:") ? lang : "en";
   return (
-    <I18nProvider lang={lang}>
+    <I18nProvider lang={effective} extra={extra}>
       <Shell />
     </I18nProvider>
   );

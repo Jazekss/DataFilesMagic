@@ -41,3 +41,12 @@ pub fn default_scan_targets() -> Vec<String> {
         mock::default_scan_targets()
     }
 }
+
+/// Structured scan targets grouped by drive (see `windows::scan_targets`).
+pub fn scan_targets() -> Vec<crate::types::ScanTarget> {
+    if is_windows() {
+        windows::scan_targets()
+    } else {
+        mock::scan_targets()
+    }
+}

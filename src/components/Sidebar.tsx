@@ -1,6 +1,7 @@
 import type { PageId } from "../types";
+import { AuthorLinks, CoffeeButton } from "./AuthorLinks";
+import pkg from "../../package.json";
 import { useI18n } from "../lib/i18n";
-import { openExternal } from "../lib/api";
 
 const GITHUB_URL = "https://github.com/Jazekss";
 export { GITHUB_URL };
@@ -36,6 +37,12 @@ const ICONS: Record<PageId, JSX.Element> = {
       <path d="M4 14V9M8 14V5M12 14V2" />
     </svg>
   ),
+  dirtree: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor">
+      <path d="M3 2v9a2 2 0 0 0 2 2h8" />
+      <path d="M3 5h4l1.2 1.2H15V12" />
+    </svg>
+  ),
   groups: (
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor">
       <path d="M1 4h5l1.5 1.5H15V13H1z" />
@@ -69,6 +76,7 @@ const ITEMS: { id: PageId; key: string }[] = [
   { id: "apps", key: "nav.apps" },
   { id: "appdata", key: "nav.appdata" },
   { id: "largefiles", key: "nav.largeFiles" },
+  { id: "dirtree", key: "nav.dirtree" },
   { id: "unknown", key: "nav.unknown" },
   { id: "groups", key: "nav.groups" },
   { id: "cleanup", key: "nav.cleanup" },
@@ -99,17 +107,16 @@ export function Sidebar({
         ))}
       </nav>
       <div className="sidebar-footer">
-        <div>{t("sidebar.footer.version")}</div>
+        <div className="sf-title">
+          Data&amp;Files Magic <span className="muted">v{pkg.version}</span>
+        </div>
         <div>{t("sidebar.footer.author")}</div>
-        <a
-          href={GITHUB_URL}
-          onClick={(e) => {
-            e.preventDefault();
-            openExternal(GITHUB_URL);
-          }}
-        >
-          github.com/Jazekss
-        </a>
+        <div>
+          <AuthorLinks />
+        </div>
+        <div className="sf-coffee">
+          <CoffeeButton small />
+        </div>
       </div>
     </aside>
   );

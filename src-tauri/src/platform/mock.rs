@@ -2,7 +2,41 @@
 //! Used automatically on non-Windows platforms so Linux paths are never
 //! shown as a real Windows scan result.
 
-use crate::types::{DriveInfo, FileEntry, FolderEntry, InstalledApp, ScanReport};
+use crate::types::{DriveInfo, FileEntry, FolderEntry, InstalledApp, ScanReport, ScanTarget};
+
+/// Mock mirror of `windows::scan_targets`: C:\ granular + D:\ and X:\
+/// whole-drive roots.
+pub fn scan_targets() -> Vec<ScanTarget> {
+    let mut out = Vec::new();
+    let mut tgt = |path: &str, drive: &str, kind: &str| {
+        out.push(ScanTarget {
+            path: path.to_string(),
+            drive: drive.to_string(),
+            kind: kind.to_string(),
+        });
+    };
+    tgt(r"C:\", r"C:\", "drive");
+    for p in [
+        r"C:\Users\demo",
+        r"C:\Users\demo\AppData\Local",
+        r"C:\Users\demo\AppData\Roaming",
+        r"C:\Users\demo\AppData\LocalLow",
+        r"C:\Users\demo\Documents",
+        r"C:\Users\demo\Downloads",
+        r"C:\Users\demo\Saved Games",
+    ] {
+        tgt(p, r"C:\", "user");
+    }
+    for p in [r"C:\ProgramData", r"C:\Program Files", r"C:\Program Files (x86)"] {
+        tgt(p, r"C:\", "system");
+    }
+    for d in mock_drives() {
+        if !d.mount.eq_ignore_ascii_case(r"C:\") {
+            tgt(&d.mount, &d.mount, "drive");
+        }
+    }
+    out
+}
 
 pub fn default_scan_targets() -> Vec<String> {
     vec![
@@ -93,6 +127,7 @@ fn folder(
         detected_type: dtype.to_string(),
         risk: risk.to_string(),
         owner_app: owner.map(|s| s.to_string()),
+        owner_vendor: None,
         owner_source: owner.map(|_| "rules".to_string()),
         confidence: conf,
         is_ignored: false,
@@ -100,6 +135,10 @@ fn folder(
         exists: true,
         last_verified_at: 1_756_000_000,
         first_seen_at: None,
+is_new: false,
+            created_at: 0,
+            is_link: false,
+        is_container: false,
     }
 }
 
@@ -302,6 +341,8 @@ pub fn mock_installed_apps() -> Vec<InstalledApp> {
             registry_key: Some(r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Discord".into()),
             install_date: Some("20260110".into()),
             kind: "desktop".into(),
+            note: None,
+is_game: false, is_new: false, first_seen_at: None,
         },
         InstalledApp {
             name: "Steam".into(),
@@ -313,6 +354,8 @@ pub fn mock_installed_apps() -> Vec<InstalledApp> {
             registry_key: Some(r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Steam".into()),
             install_date: Some("20251102".into()),
             kind: "desktop".into(),
+            note: None,
+is_game: false, is_new: false, first_seen_at: None,
         },
         InstalledApp {
             name: "Visual Studio Code".into(),
@@ -324,6 +367,8 @@ pub fn mock_installed_apps() -> Vec<InstalledApp> {
             registry_key: Some(r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{771FD6B0-FA20-440A-A002-3B3BAC16DC50}_is1".into()),
             install_date: Some("20260420".into()),
             kind: "desktop".into(),
+            note: None,
+is_game: false, is_new: false, first_seen_at: None,
         },
     ]
 }
@@ -340,6 +385,8 @@ pub fn mock_store_apps() -> Vec<InstalledApp> {
             registry_key: None,
             install_date: None,
             kind: "store".into(),
+            note: None,
+is_game: false, is_new: false, first_seen_at: None,
         },
         InstalledApp {
             name: "Microsoft.XboxGamingOverlay".into(),
@@ -351,6 +398,8 @@ pub fn mock_store_apps() -> Vec<InstalledApp> {
             registry_key: None,
             install_date: None,
             kind: "store".into(),
+            note: None,
+is_game: false, is_new: false, first_seen_at: None,
         },
     ]
 }

@@ -1,14 +1,16 @@
 # Data&Files Magic
 
-A safe, **analysis-only** disk and app-data analyzer for Windows — built with
-Tauri 2, Rust, React and TypeScript.
+A safe disk and app-data manager for Windows: find out **what is taking
+space on C:**, **which app or game owns every folder** in AppData, Documents
+and elsewhere, and **move big folders to another drive** without breaking
+the programs that use them. Built with Tauri 2, Rust, React and TypeScript.
 
-![screenshot](docs/screenshot.png)
+![Data&Files Magic](docs/screenshot.png)
 
-> **Analysis only — nothing is deleted automatically.**
-> v0.1 only scans, classifies and reports. It never deletes, moves, edits the
-> registry, creates symlinks/junctions, runs uninstallers or performs automatic
-> online lookups.
+[![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-%E2%98%95-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/jazeks)
+
+> **Nothing is deleted or moved without your confirmation.**
+> Protected system locations (RED) can never be touched.
 
 ## What it does
 
@@ -27,15 +29,44 @@ Tauri 2, Rust, React and TypeScript.
   (read-only).
 - Recognizes Unreal / Unity / Ren'Py / Electron / launcher data patterns and
   attributes folders to their owner app.
+- **Manual owner assignment:** right-click an unknown folder → *Assign to
+  app / game* → pick from detected apps, or choose the program's `.exe`.
+- **Community folder list:** a built-in list of well-known folders
+  (`rules/folders.json`), optionally updated daily from GitHub. Anyone can
+  add entries - see [Contributing](#contributing). Nothing is ever uploaded.
+- **Move to another drive:** right-click a folder → *Move to other drive
+  (link)*. The folder is copied to your chosen target with the same
+  structure (`C:\Users\you\AppData\Local\X` → `D:\DFM\AppData\Local\X`),
+  verified, and replaced by a directory junction, so the program keeps
+  working. Every move is listed in Settings and can be moved back.
 - Exports reports as TXT or JSON.
 - English / Latvian / Russian UI, dark & light themes, accent colors.
 - Resizable, hideable table columns that persist across restarts (SQLite).
 
+## How "Move to other drive" works
+
+1. You choose a target folder once (Settings → *Move to other drive*, or
+   the first time you move something), e.g. `D:\DFM`.
+2. Before moving, the app checks whether the folder is in use (open files,
+   running programs) and asks you to close the program.
+3. The folder is renamed to `X.dfm-moving` (this fails if anything is still
+   open - nothing is changed then), copied with `robocopy`, and the copy is
+   verified (file count + bytes).
+4. A junction is created at the original path pointing to the new place.
+   Programs read and write through it transparently - settings changes,
+   saves, caches all land on the new drive.
+5. The old copy is deleted. Any failure before step 5 rolls everything back.
+
+Multiple Windows users: the primary user's folders go to
+`<target>\AppData\…` / `<target>\Documents\…`; other users' folders go to
+`<target>\Users\<name>\…` so nothing collides.
+
+Keep the target drive connected: if it is missing, programs that use a moved
+folder will not find their data until the drive is back.
+
 ## Safety rules
 
-See [SAFETY_RULES.md](SAFETY_RULES.md). Short version: read-only by design.
-The only write operations are its own SQLite database in app-data and report
-files you explicitly export.
+See [SAFETY_RULES.md](SAFETY_RULES.md).
 
 ## Development setup
 
@@ -69,9 +100,12 @@ registry, never delete anything and never use the network.
 ```
 src/            React + TypeScript frontend
   locales/      en / lv / ru translations
-  lib/lookup/   lookup provider architecture (online = placeholder, OFF)
+  lib/lookup/   lookup provider architecture
+rules/          community folder list (folders.json) - PRs welcome
 src-tauri/      Rust backend
   src/platform/ windows.rs / linux.rs / mock.rs abstraction
+  src/mover.rs  move-to-drive + junction (rollback-safe)
+  src/community.rs community rules matching
 test-fixtures/  safe mock folder tree for tests
 scripts/        locale validation script
 ```
@@ -79,15 +113,26 @@ scripts/        locale validation script
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [TRANSLATIONS.md](TRANSLATIONS.md).
-Privacy-first: pull requests must not add destructive actions or hidden
-network calls.
+The easiest way to help: add folders you recognise to
+[`rules/folders.json`](rules/folders.json), or use *Suggest to community* in
+the app after assigning a folder manually - it opens a pre-filled GitHub
+issue. Privacy-first: pull requests must not add hidden network calls or
+weaken the RED protection.
 
-## Author
+## Author & credits
 
-Created by **Jazeks** — [github.com/Jazekss](https://github.com/Jazekss)
+Created by **Jazeks** — [GitHub](https://github.com/Jazekss) ·
+[JKdizains](https://jkdizains.lv)
 
-If this project helps you, a "Buy me a coffee" / Ko-fi / GitHub Sponsors
-link will be added later.
+Forks and contributions are very welcome - this project is Windows-only by
+design (the full system drive is mostly a Windows problem), but ports to
+other systems are welcome too. **If you fork or build on it, please keep the
+author block and the "Buy me a coffee" link in the app's sidebar and About
+section** - add yourself next to it in [CONTRIBUTORS.md](CONTRIBUTORS.md).
+The MIT license also requires keeping the copyright notice.
+
+If this project saves you some disk space, you can
+[buy me a coffee ☕](https://buymeacoffee.com/jazeks).
 
 ## License
 

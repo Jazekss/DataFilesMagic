@@ -80,6 +80,7 @@ mod tests {
                 detected_type: "cache".into(),
                 risk: "green".into(),
                 owner_app: None,
+                owner_vendor: None,
                 owner_source: None,
                 confidence: 85,
                 is_ignored: false,
@@ -87,6 +88,10 @@ mod tests {
                 exists: true,
                 last_verified_at: 1,
                 first_seen_at: None,
+is_new: false,
+                created_at: 0,
+                is_link: false,
+                is_container: false,
             }],
             files: vec![FileEntry {
                 path: r"C:\a\b.bin".into(),

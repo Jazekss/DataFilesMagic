@@ -5,13 +5,17 @@ import type { FileEntry, FolderEntry, InstalledApp } from "../types";
 import {
   fmtBytes,
   fmtDate,
+  fmtDateFull,
   isTauri,
+  markPortableApp,
+  openInDirTree,
   openPath,
   parentOf,
   setIgnored,
   setUserLabel,
 } from "./api";
 import { RiskBadge } from "../components/RiskBadge";
+import { folderActionItems } from "../components/FolderActions";
 import type { TFunction } from "./types";
 
 /** Flattens a ReactNode into plain text (for copy-details). */
@@ -33,6 +37,24 @@ export function copyText(text: string) {
   } catch {
     /* clipboard unavailable */
   }
+}
+
+/** Short zone tag for a path: which known data root it lives under. */
+export function zoneTag(path: string): string {
+  const p = path.toLowerCase().replace(/[\\/]+$/, "");
+  if (p.includes("\\appdata\\locallow")) return "AppData\\LocalLow";
+  if (p.includes("\\appdata\\roaming")) return "AppData\\Roaming";
+  if (p.includes("\\appdata\\local")) return "AppData\\Local";
+  if (p.includes("\\appdata")) return "AppData";
+  if (p.includes("\\programdata")) return "ProgramData";
+  if (p.includes("\\program files (x86)")) return "Program Files (x86)";
+  if (p.includes("\\program files")) return "Program Files";
+  if (p.includes("\\saved games")) return "Saved Games";
+  if (p.includes("\\my games")) return "My Games";
+  if (p.includes("\\documents") || p.includes("\\my documents"))
+    return "Documents";
+  if (p.includes("\\downloads")) return "Downloads";
+  return "";
 }
 
 function rowText<T>(cols: ColDef<T>[], row: T): string {
@@ -68,9 +90,17 @@ export function pathContextMenu<T extends { path: string; name: string; is_ignor
   opts?: {
     labels?: boolean;
     placeholders?: boolean;
+    /** Show "Mark as portable app" for unowned folders. */
+    portable?: boolean;
+    /** Opens the "Add game/app" dialog prefilled for this folder. */
+    register?: (row: T) => void;
     onChanged?: () => void;
     /** Opens the details modal for the row. */
     info?: (row: T) => void;
+    /** Opens the TreeSize-style folder browser for the row. */
+    browse?: (row: T) => void;
+    /** Uninstall + leftovers dialog (games / portable entries). */
+    uninstall?: (row: T) => void;
   },
 ): (row: T, columnId: string | null) => CtxItem[] {
   return (row, columnId) => {
@@ -106,6 +136,18 @@ export function pathContextMenu<T extends { path: string; name: string; is_ignor
         disabled: !isTauri || row.exists === false,
         onClick: () => openPath(row.path),
       });
+      items.push({
+        label: t("ctx.openInTree"),
+        disabled: row.exists === false,
+        onClick: () => openInDirTree(row.path),
+      });
+      if (opts?.browse) {
+        items.push({
+          label: t("ctx.browse"),
+          disabled: !isTauri || row.exists === false,
+          onClick: () => opts.browse!(row),
+        });
+      }
     }
     items.push({
       label: t("ctx.copyRow"),
@@ -122,6 +164,11 @@ export function pathContextMenu<T extends { path: string; name: string; is_ignor
         disabled: !isTauri || row.exists === false,
         onClick: () => openPath(row.path),
       });
+      items.push({
+        label: t("ctx.openInTree"),
+        disabled: row.exists === false,
+        onClick: () => openInDirTree(row.path),
+      });
     }
     items.push({ separator: true });
     items.push({
@@ -132,6 +179,30 @@ export function pathContextMenu<T extends { path: string; name: string; is_ignor
       label: row.is_ignored ? t("ctx.unignore") : t("ctx.markIgnored"),
       onClick: () => setIgnored(row.path, !row.is_ignored).then(opts?.onChanged),
     });
+
+    // Register the folder as a portable app/game root so future scans
+    // attribute its data folders to it. `register` opens the full add
+    // dialog (with AppData/Documents fields); `portable` is the quick
+    // one-click variant.
+    if (
+      opts?.register &&
+      !(row as { risk?: string }).risk?.includes("red")
+    ) {
+      items.push({
+        label: t("ctx.register"),
+        onClick: () => opts.register!(row),
+      });
+    } else if (
+      opts?.portable &&
+      !(row as { owner_app?: string | null }).owner_app &&
+      !(row as { risk?: string }).risk?.includes("red")
+    ) {
+      items.push({
+        label: t("ctx.markPortable"),
+        onClick: () =>
+          markPortableApp(row.path, row.name).then(opts?.onChanged),
+      });
+    }
 
     if (opts?.labels) {
       items.push(
@@ -156,6 +227,11 @@ export function pathContextMenu<T extends { path: string; name: string; is_ignor
       );
     }
 
+    // Folder rows (scan results): manual owner, web search, move/restore.
+    if ("folder_count" in row && "risk" in row) {
+      items.push(...folderActionItems(t, row as unknown as FolderEntry, opts?.onChanged));
+    }
+
     if (opts?.placeholders) {
       // Future management actions - visible but disabled in v0.1.
       items.push(
@@ -164,6 +240,12 @@ export function pathContextMenu<T extends { path: string; name: string; is_ignor
         { label: t("act.renameDeleteTest") + " · v0.3", disabled: true },
         { label: t("act.backupSaves") + " · v0.3", disabled: true },
         { label: t("act.restore") + " · v0.4", disabled: true },
+      );
+    }
+    if (opts?.uninstall) {
+      items.push(
+        { separator: true },
+        { label: t("ctx.uninstallClean"), onClick: () => opts.uninstall!(row) },
       );
     }
     return items;
@@ -179,17 +261,19 @@ export function entryStatus(r: FolderEntry): string {
   if (r.note?.startsWith("private")) return "private";
   if (r.risk === "red") return "protected";
   if (r.is_ignored) return "ignored";
+  if (r.detected_type === "tool_data") return "tool_data";
   const dt = r.detected_type;
   const src = r.owner_source ?? "";
   if (r.owner_app) {
     if (dt.includes("save") || dt === "renpy_saves") return "save_data";
+    if (dt === "portable_game") return "portable_game";
+    if (dt === "portable_app" || src === "portable") return "portable_app";
     if (
       dt.includes("game") ||
       ["steam", "unity", "unreal"].includes(src) ||
       dt.includes("renpy")
     )
       return "active_game_data";
-    if (dt === "portable_app" || src === "portable") return "portable_app";
     return "active_app_data";
   }
   if (r.risk === "green") return "cache";
@@ -247,7 +331,17 @@ export function folderColumns(
             {r.name} · {t("state.pathMissing")}
           </span>
         ) : (
-          r.name
+          <>
+            {r.is_link && (
+              <span className="link-badge" title={t("badge.linked")}>⇢ </span>
+            )}
+            {r.name}
+            {r.is_new && <span className="badge-new">{t("badge.new")}</span>}
+            {(r.owner_source === "portable" ||
+              r.detected_type.startsWith("portable")) && (
+              <span className="badge-soft">{t("badge.portable")}</span>
+            )}
+          </>
         ),
     },
     {
@@ -274,7 +368,11 @@ export function folderColumns(
       width: 150,
       sortValue: (r) => r.modified_at,
       value: (r) => fmtDate(r.modified_at),
-      render: (r) => <span className="muted">{fmtDate(r.modified_at)}</span>,
+      render: (r) => (
+        <span className="muted" title={fmtDateFull(r.modified_at)}>
+          {fmtDate(r.modified_at)}
+        </span>
+      ),
     },
     {
       id: "files",
@@ -383,7 +481,11 @@ export function fileColumns(t: TFunction): ColDef<FileEntry>[] {
       width: 150,
       sortValue: (r) => r.modified_at,
       value: (r) => fmtDate(r.modified_at),
-      render: (r) => <span className="muted">{fmtDate(r.modified_at)}</span>,
+      render: (r) => (
+        <span className="muted" title={fmtDateFull(r.modified_at)}>
+          {fmtDate(r.modified_at)}
+        </span>
+      ),
     },
     {
       id: "owner",
@@ -407,7 +509,10 @@ export function fileColumns(t: TFunction): ColDef<FileEntry>[] {
 export function appContextMenu(
   t: TFunction,
   cols: ColDef<InstalledApp>[],
-  opts?: { info?: (row: InstalledApp) => void },
+  opts?: {
+    info?: (row: InstalledApp) => void;
+    uninstall?: (row: InstalledApp) => void;
+  },
 ): (row: InstalledApp, columnId: string | null) => CtxItem[] {
   return (row, columnId) => {
     const clickedCol = columnId
@@ -445,7 +550,15 @@ export function appContextMenu(
         },
       );
     }
-    // Read-only: uninstall is shown but never executed.
+    if (opts?.uninstall && row.kind !== "store") {
+      items.push(
+        { separator: true },
+        {
+          label: t("ctx.uninstallClean"),
+          onClick: () => opts.uninstall!(row),
+        },
+      );
+    }
     if (row.uninstall_command) {
       items.push({
         label: t("ctx.copyUninstall"),
@@ -489,6 +602,11 @@ export function fileContextMenu(
         disabled: !isTauri || row.exists === false,
         onClick: () => openPath(parentOf(row.path)),
       },
+      {
+        label: t("ctx.openInTree"),
+        disabled: row.exists === false,
+        onClick: () => openInDirTree(parentOf(row.path)),
+      },
     );
     return items;
   };
@@ -505,6 +623,12 @@ export function appColumns(
       width: 180,
       required: true,
       value: (r) => r.name,
+      render: (r) => (
+        <>
+          {r.name}
+          {r.is_new && <span className="badge-new">{t("badge.new")}</span>}
+        </>
+      ),
     },
     {
       id: "publisher",
@@ -539,7 +663,16 @@ export function appColumns(
       title: t("table.installLocation"),
       width: 300,
       value: (r) => r.install_location ?? "-",
-      render: (r) => <span className="path">{r.install_location ?? "-"}</span>,
+      render: (r) =>
+        r.install_location ? (
+          <span className="path">{r.install_location}</span>
+        ) : (
+          // Registry-only record: no filesystem location could be
+          // derived - the tag tells the user what they are looking at.
+          <span className="reg-tag" title={t("apps.regOnlyHover")}>
+            {t("apps.regOnly")}
+          </span>
+        ),
     },
     {
       id: "uninstall",

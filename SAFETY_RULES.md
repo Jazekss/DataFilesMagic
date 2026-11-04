@@ -3,37 +3,71 @@
 These rules are non-negotiable and apply to every version and every pull
 request.
 
-## v0.1 — analysis only
+## Always
 
 The app **never**:
 
-- deletes, moves, renames or modifies any file or folder outside its own
-  app-data directory;
+- deletes, moves or modifies anything without an explicit user action and
+  confirmation dialog;
+- touches **RED** locations (see below) - by hard rule, not by score;
 - writes to or modifies the registry;
-- creates symlinks, junctions or hardlinks;
-- runs uninstallers or any external command with side effects
-  (only read-only queries: registry reads, `Get-AppxPackage`, file-manager
-  and browser opens);
-- performs automatic network requests — online lookup is a disabled
-  placeholder;
-- follows symlinks/junctions during scans;
-- descends into protected (RED) folders without need.
+- runs uninstallers except when the user clicks *Uninstall* (the vendor's
+  own uninstaller from the registry is started);
+- sends data anywhere. The only network access is the optional, opt-in
+  download of the community folder list (`rules/folders.json`) from GitHub
+  and links the user clicks (web search, GitHub issue);
+- follows symlinks/junctions during scans.
 
-The only writes: its own SQLite database and report files the user
-explicitly exports via a save dialog.
+## Move to another drive (junctions)
+
+- Only on explicit right-click → *Move to other drive* + confirmation that
+  the owning program is closed.
+- The source is first renamed (lock test); if anything holds files open,
+  the move stops before copying.
+- Copy is verified (file count + total bytes) before the junction is
+  created. Any failure before deleting the old copy rolls back completely.
+- Folders containing links/junctions, already-linked folders, RED
+  locations and same-drive targets are refused.
+- Every move is recorded in the app database and can be reversed
+  (*Move back*).
 
 ## RED = untouchable
 
 `C:\Windows`, `WinSxS`, `System32`, `WindowsApps`, `ProgramData\Microsoft`,
 `AppData\Local\Packages`, browser profiles with passwords/sessions, driver
-and antivirus folders are **RED**. They are excluded from every current or
-future cleanup/move/delete action by hard rule, not by confidence score.
+and antivirus folders are **RED**. They are excluded from every cleanup,
+move or delete action.
 
-## Future versions
+## Future delete actions
 
 - Any delete action applies to **GREEN** items only and requires explicit
   user confirmation per action.
-- A backup/`_DELETE_TEST` rename step precedes any real delete (v0.3).
-- Registry metadata updates stay optional and expert-only (v0.6).
+- A backup/`_DELETE_TEST` rename step precedes any real delete.
 - Tests must remain non-destructive: mock fixtures only, no registry
   writes, no network.
+
+## Uninstall + leftovers (v0.3)
+
+- Starts only from right-click → *Uninstall + remove leftovers…*; the
+  vendor's own uninstaller runs first.
+- Leftovers are listed with checkboxes; nothing is removed until the user
+  confirms. Paths are re-validated in the backend: RED locations, zone
+  roots (`AppData\Roaming`, `Documents`, `My Games`...) and shared folder
+  names (`Microsoft`, `Google`, `Temp`...) are always refused.
+- Folders go to the **Recycle Bin**. Registry keys (only
+  `HKCU|HKLM\SOFTWARE\<Vendor>\...` and the app's own `Uninstall\<id>`
+  entry) are exported to a `.reg` backup before `reg delete`.
+- Unchecked items can be moved to a folder the user picks each time, into
+  `<folder>\<App name>\` with an info file (name, version, original paths).
+
+## Re-link after reinstall
+
+- Every move writes `DataFilesMagic-links.json` to the move target folder.
+- Re-linking never deletes: an existing non-empty folder is renamed to
+  `<name>.dfm-old-<date>` only when the user ticks *replace existing*.
+
+## Online identification
+
+- Optional (Settings, on by default): only the cleaned folder name of
+  unidentified portable apps/games is sent to the public Steam store
+  search and Wikipedia search APIs. Never a path or user name. Cached.

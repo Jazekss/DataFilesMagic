@@ -31,3 +31,7 @@ src-tauri/gen
 *.db
 *.db-journal
 *.sqlite
+
+# Local backups
+_backup_*.zip
+*.dfm-moving

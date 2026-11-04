@@ -6,13 +6,15 @@ import React, {
   useMemo,
   useState,
 } from "react";
-import { getSetting, setSetting } from "./api";
+import { getSetting, setHour12, setSetting } from "./api";
 
 export interface Settings {
   language: string;
   theme: string;
   accent: string;
   density: string;
+  /** "24" (default, European) or "12" (AM/PM). */
+  timeFormat: string;
   tooltips: boolean;
   compact: boolean;
   useMockData: boolean;
@@ -25,6 +27,7 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: "system",
   accent: "blue",
   density: "compact",
+  timeFormat: "24",
   tooltips: true,
   compact: true,
   useMockData: false,
@@ -47,6 +50,7 @@ const KEYS: (keyof Settings)[] = [
   "theme",
   "accent",
   "density",
+  "timeFormat",
   "tooltips",
   "compact",
   "useMockData",
@@ -91,6 +95,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     },
     [],
   );
+
+  // Keep the shared date formatter in sync with the 12h/24h setting.
+  useEffect(() => {
+    setHour12(settings.timeFormat === "12");
+  }, [settings.timeFormat]);
 
   const value = useMemo(() => ({ settings, update }), [settings, update]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

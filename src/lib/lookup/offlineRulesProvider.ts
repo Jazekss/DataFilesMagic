@@ -23,6 +23,7 @@ export class OfflineRulesProvider implements LookupProvider {
         return { kind, confidence: conf, source: "offline" };
       }
     }
-    return { kind: "unknown", confidence: 20, source: "offline" };
+    // No match: let the next provider in the chain try.
+    return null;
   }
 }

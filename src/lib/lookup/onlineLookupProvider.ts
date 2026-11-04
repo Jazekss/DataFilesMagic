@@ -1,18 +1,23 @@
 import type { LookupProvider, LookupQuery, LookupResult } from "./lookupProvider";
 
 /**
- * Placeholder for a future online lookup provider.
+ * Online identification works through the community rules database:
+ * `rules/folders.json` in the GitHub repository is downloaded (plain GET,
+ * nothing is sent) by `syncCommunityRules()` and applied in the backend
+ * (`community.rs`) to every folder that has no owner yet.
  *
- * Hard requirements before this may ever ship:
+ * This provider therefore never sends folder names anywhere; it exists so
+ * the lookup queue keeps a stable interface for future providers.
+ *
+ * Hard requirements for any future provider that sends data:
  * - opt-in only (default OFF);
  * - the exact query is shown to the user before sending;
  * - only folderName + parent/subfolder hints are sent - never a path,
- *   never a username, never a file list;
- * - batch lookups require explicit confirmation.
+ *   never a username, never a file list.
  */
 export class OnlineLookupProvider implements LookupProvider {
   readonly id = "online";
-  readonly name = "Online lookup (not available)";
+  readonly name = "Community rules (GitHub)";
   readonly requiresConsent = true;
 
   /** Sanitizes a query so nothing identifying can leave the device. */
@@ -25,7 +30,7 @@ export class OnlineLookupProvider implements LookupProvider {
   }
 
   async lookup(): Promise<LookupResult | null> {
-    // Not implemented in v0.1 - always returns null.
+    // Matching happens in the backend against the downloaded rules.
     return null;
   }
 }

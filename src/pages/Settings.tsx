@@ -1,7 +1,17 @@
 import { useEffect, useState } from "react";
 import type { PlatformInfo } from "../types";
-import { getPlatformInfo, isTauri, openExternal, resetColumnPrefs } from "../lib/api";
-import { LANGS, useI18n, isLang } from "../lib/i18n";
+import {
+  getPlatformInfo,
+  getSetting,
+  isTauri,
+  listCustomLanguages,
+  openExternal,
+  openLangsFolder,
+  resetColumnPrefs,
+  setSetting,
+  type CustomLang,
+} from "../lib/api";
+import { LANGS, useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
 import {
   ACCENTS,
@@ -13,6 +23,22 @@ import {
   type ThemeMode,
 } from "../lib/theme";
 import { GITHUB_URL } from "../components/Sidebar";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import {
+  communityRulesInfo,
+  fmtBytes,
+  fmtDate,
+  forgetMovedItem,
+  listMovedItems,
+  openPath,
+  type CommunityInfo,
+  type MovedItem,
+} from "../lib/api";
+import { REPO_URL, syncCommunityRules } from "../lib/community";
+import { AuthorLinks, CoffeeButton } from "../components/AuthorLinks";
+import { PublishersCard } from "../components/PublishersEditor";
+import { requestRestore } from "../components/FolderActions";
+import { RelinkPanel } from "../components/RelinkPanel";
 
 const ACCENT_COLORS: Record<Accent, string> = {
   blue: "#4d7cff",
@@ -26,9 +52,23 @@ export function Settings() {
   const { t } = useI18n();
   const { settings, update } = useSettings();
   const [platform, setPlatform] = useState<PlatformInfo | null>(null);
+  const [customLangs, setCustomLangs] = useState<CustomLang[]>([]);
+  const [moveTarget, setMoveTarget] = useState("");
+  const [moved, setMoved] = useState<MovedItem[]>([]);
+  const [community, setCommunity] = useState<CommunityInfo | null>(null);
+  const [syncMsg, setSyncMsg] = useState("");
+  const reloadMoved = () => {
+    listMovedItems().then(setMoved).catch(() => setMoved([]));
+  };
+  useEffect(() => {
+    getSetting("moveTarget").then((v) => setMoveTarget(v ?? ""));
+    reloadMoved();
+    communityRulesInfo().then(setCommunity).catch(() => {});
+  }, []);
 
   useEffect(() => {
     getPlatformInfo().then(setPlatform);
+    listCustomLanguages().then(setCustomLangs);
   }, []);
 
   return (
@@ -40,177 +80,330 @@ export function Settings() {
       </div>
 
       <div className="settings-grid">
-        <div className="panel">
-          <div className="panel-head">{t("settings.appearance")}</div>
-          <div className="panel-body">
-            <div className="row">
-              <span className="lbl">{t("settings.theme")}</span>
-              <select
-                className="input"
-                value={settings.theme}
-                onChange={(e) => {
-                  if (isThemeMode(e.target.value))
-                    update("theme", e.target.value as ThemeMode);
-                }}
-              >
-                <option value="system">{t("settings.theme.system")}</option>
-                <option value="dark">{t("settings.theme.dark")}</option>
-                <option value="light">{t("settings.theme.light")}</option>
-              </select>
-            </div>
-            <div className="row">
-              <span className="lbl">{t("settings.accent")}</span>
-              <div className="swatches">
-                {ACCENTS.map((a) => (
-                  <div
-                    key={a}
-                    className={"swatch" + (settings.accent === a ? " active" : "")}
-                    style={{ background: ACCENT_COLORS[a] }}
-                    title={t("settings.accent." + a)}
-                    onClick={() => isAccent(a) && update("accent", a)}
-                  />
-                ))}
+        <div className="settings-col">
+          <div className="panel sp-app">
+            <div className="panel-head">{t("settings.appearance")}</div>
+            <div className="panel-body">
+              <div className="row">
+                <span className="lbl">{t("settings.theme")}</span>
+                <select
+                  className="input"
+                  value={settings.theme}
+                  onChange={(e) => {
+                    if (isThemeMode(e.target.value))
+                      update("theme", e.target.value as ThemeMode);
+                  }}
+                >
+                  <option value="system">{t("settings.theme.system")}</option>
+                  <option value="dark">{t("settings.theme.dark")}</option>
+                  <option value="light">{t("settings.theme.light")}</option>
+                </select>
+              </div>
+              <div className="row">
+                <span className="lbl">{t("settings.accent")}</span>
+                <div className="swatches">
+                  {ACCENTS.map((a) => (
+                    <div
+                      key={a}
+                      className={"swatch" + (settings.accent === a ? " active" : "")}
+                      style={{ background: ACCENT_COLORS[a] }}
+                      title={t("settings.accent." + a)}
+                      onClick={() => isAccent(a) && update("accent", a)}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div className="row">
+                <span className="lbl">{t("settings.compact")}</span>
+                <input
+                  type="checkbox"
+                  checked={settings.compact}
+                  onChange={(e) => update("compact", e.target.checked)}
+                />
+              </div>
+              <div className="row">
+                <span className="lbl">{t("settings.density")}</span>
+                <select
+                  className="input"
+                  value={settings.density}
+                  onChange={(e) => {
+                    if (isDensity(e.target.value))
+                      update("density", e.target.value as Density);
+                  }}
+                >
+                  <option value="compact">{t("settings.density.compact")}</option>
+                  <option value="comfortable">
+                    {t("settings.density.comfortable")}
+                  </option>
+                </select>
+              </div>
+              <div className="row">
+                <span className="lbl">{t("settings.language")}</span>
+                <select
+                  className="input"
+                  value={settings.language}
+                  onChange={(e) => update("language", e.target.value)}
+                >
+                  {LANGS.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.label}
+                    </option>
+                  ))}
+                  {customLangs.length > 0 && (
+                    <optgroup label={t("settings.customLangs")}>
+                      {customLangs.map((l) => (
+                        <option key={l.id} value={`file:${l.id}`}>
+                          {l.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </div>
+              {isTauri && (
+                <div className="row">
+                  <span className="lbl muted" style={{ fontSize: 11 }}>
+                    {t("settings.langHint")}
+                  </span>
+                  <span className="row" style={{ gap: 6 }}>
+                    <button className="btn" onClick={() => openLangsFolder()}>
+                      {t("settings.langsFolder")}
+                    </button>
+                    <button
+                      className="btn"
+                      onClick={() => openExternal(`${GITHUB_URL}/DataFilesMagic`)}
+                    >
+                      {t("settings.langContrib")}
+                    </button>
+                  </span>
+                </div>
+              )}
+              <div className="row">
+                <span className="lbl">{t("settings.timeFormat")}</span>
+                <select
+                  className="input"
+                  value={settings.timeFormat}
+                  onChange={(e) => update("timeFormat", e.target.value)}
+                >
+                  <option value="24">24h · 19:44</option>
+                  <option value="12">12h · 7:44 PM</option>
+                </select>
               </div>
             </div>
-            <div className="row">
-              <span className="lbl">{t("settings.compact")}</span>
-              <input
-                type="checkbox"
-                checked={settings.compact}
-                onChange={(e) => update("compact", e.target.checked)}
-              />
-            </div>
-            <div className="row">
-              <span className="lbl">{t("settings.density")}</span>
-              <select
-                className="input"
-                value={settings.density}
-                onChange={(e) => {
-                  if (isDensity(e.target.value))
-                    update("density", e.target.value as Density);
-                }}
-              >
-                <option value="compact">{t("settings.density.compact")}</option>
-                <option value="comfortable">
-                  {t("settings.density.comfortable")}
-                </option>
-              </select>
-            </div>
-            <div className="row">
-              <span className="lbl">{t("settings.language")}</span>
-              <select
-                className="input"
-                value={settings.language}
-                onChange={(e) => {
-                  if (isLang(e.target.value)) update("language", e.target.value);
-                }}
-              >
-                {LANGS.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.label}
-                  </option>
-                ))}
-              </select>
+          </div>
+          <div className="panel sp-move">
+            <div className="panel-head">{t("mv.settingsTitle")}</div>
+            <div className="panel-body">
+              <div className="row">
+                <span className="hint">{t("mv.settingsHint")}</span>
+              </div>
+              <div className="row">
+                <span className="lbl">{t("mv.target")}</span>
+                <button
+                  className="btn"
+                  disabled={!isTauri}
+                  onClick={async () => {
+                    const d = await openDialog({ directory: true });
+                    if (typeof d !== "string") return;
+                    await setSetting("moveTarget", d);
+                    setMoveTarget(d);
+                  }}
+                >
+                  {t("mv.chooseTarget")}
+                </button>
+              </div>
+              <div className="row">
+                <span className={moveTarget ? "path-line" : "path-line muted"}>
+                  {moveTarget || t("mv.noTarget")}
+                </span>
+              </div>
+              <div className="row">
+                <span className="lbl">{t("mv.movedList")}</span>
+                <button className="btn" onClick={reloadMoved}>
+                  {t("mv.recheck")}
+                </button>
+              </div>
+              <div className="row">
+                <div className="moved-list">
+                  {moved.length === 0 && (
+                    <span className="muted">{t("mv.nothingMoved")}</span>
+                  )}
+                  {moved.map((m) => (
+                    <div className="moved-item" key={m.original}>
+                      <div>
+                        <b>{m.owner || m.original.split(/[\\/]/).pop()}</b>{" "}
+                        <span className="muted">
+                          {fmtBytes(m.size_bytes)} · {fmtDate(m.moved_at)}
+                        </span>
+                        <div className="muted">{m.original}</div>
+                        <div className="muted">⇢ {m.target}</div>
+                        {!m.ok && <div className="bad">{t("mv.broken")}</div>}
+                        {m.leftover && (
+                          <div className="bad">{t("mv.leftover", { path: m.leftover })}</div>
+                        )}
+                      </div>
+                      <div style={{ display: "flex", gap: 4, alignItems: "start" }}>
+                        <button className="btn" onClick={() => openPath(m.target)}>
+                          {t("ctx.openFolder")}
+                        </button>
+                        {m.ok ? (
+                          <button
+                            className="btn"
+                            onClick={() =>
+                              requestRestore(
+                                {
+                                  path: m.original,
+                                  name: m.original.split(/[\\/]/).pop() ?? "",
+                                  owner_app: m.owner || null,
+                                  is_link: true,
+                                },
+                                reloadMoved,
+                              )
+                            }
+                          >
+                            {t("fa.restore")}
+                          </button>
+                        ) : (
+                          <button
+                            className="btn"
+                            onClick={() => forgetMovedItem(m.original).then(reloadMoved)}
+                          >
+                            {t("mv.forget")}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
         </div>
-
-        <div className="panel">
-          <div className="panel-head">{t("settings.tables")}</div>
-          <div className="panel-body">
-            <div className="row">
-              <span className="lbl">{t("settings.resetWidths")}</span>
-              <button className="btn" onClick={() => resetColumnPrefs()}>
-                {t("settings.resetWidths")}
-              </button>
+        <div className="settings-col">
+          <RelinkPanel onDone={reloadMoved} />
+          <div className="panel sp-tables">
+            <div className="panel-head">{t("settings.tables")}</div>
+            <div className="panel-body">
+              <div className="row">
+                <span className="lbl">{t("settings.resetWidths")}</span>
+                <button className="btn" onClick={() => resetColumnPrefs()}>
+                  {t("settings.resetWidths")}
+                </button>
+              </div>
+              <div className="row">
+                <span className="lbl">{t("settings.resetHidden")}</span>
+                <button className="btn" onClick={() => resetColumnPrefs()}>
+                  {t("settings.resetHidden")}
+                </button>
+              </div>
+              <div className="row">
+                <span className="lbl">{t("settings.tooltips")}</span>
+                <input
+                  type="checkbox"
+                  checked={settings.tooltips}
+                  onChange={(e) => update("tooltips", e.target.checked)}
+                />
+              </div>
+              <div className="row">
+                <span className="lbl">{t("settings.showIcons")}</span>
+                <input
+                  type="checkbox"
+                  checked={settings.showIcons}
+                  onChange={(e) => update("showIcons", e.target.checked)}
+                />
+              </div>
             </div>
-            <div className="row">
-              <span className="lbl">{t("settings.resetHidden")}</span>
-              <button className="btn" onClick={() => resetColumnPrefs()}>
-                {t("settings.resetHidden")}
-              </button>
+          </div>
+          <div className="panel sp-lookup">
+            <div className="panel-head">{t("lookup.title")}</div>
+            <div className="panel-body">
+              <div className="row">
+                <span className="lbl">{t("lookup.enable")}</span>
+                <input
+                  type="checkbox"
+                  checked={settings.onlineLookup}
+                  onChange={(e) => update("onlineLookup", e.target.checked)}
+                />
+              </div>
+              <div className="row">
+                <span className="hint">{t("lookup.privacy")}</span>
+              </div>
+              <div className="row">
+                <span className="lbl">{t("lookup.rules")}</span>
+                <span className="muted">
+                  {t("lookup.rulesInfo", {
+                    builtin: community?.builtin_count ?? 0,
+                    downloaded: community?.downloaded_count ?? 0,
+                  })}
+                  {community?.downloaded_at
+                    ? " · " + fmtDate(community.downloaded_at)
+                    : ""}
+                </span>
+              </div>
+              <div className="row">
+                <button
+                  className="btn"
+                  disabled={!isTauri}
+                  onClick={() => {
+                    setSyncMsg(t("common.loading"));
+                    syncCommunityRules(true)
+                      .then((n) => {
+                        setSyncMsg(t("lookup.synced", { count: n ?? 0 }));
+                        communityRulesInfo().then(setCommunity);
+                      })
+                      .catch((e) => setSyncMsg(t("lookup.syncFailed") + " " + String(e)));
+                  }}
+                >
+                  {t("lookup.syncNow")}
+                </button>
+                <button
+                  className="btn"
+                  onClick={() => openExternal(REPO_URL + "/blob/main/rules/folders.json")}
+                >
+                  {t("lookup.contribute")}
+                </button>
+                {syncMsg && <span className="muted">{syncMsg}</span>}
+              </div>
             </div>
-            <div className="row">
-              <span className="lbl">{t("settings.tooltips")}</span>
-              <input
-                type="checkbox"
-                checked={settings.tooltips}
-                onChange={(e) => update("tooltips", e.target.checked)}
-              />
-            </div>
-            <div className="row">
-              <span className="lbl">{t("settings.showIcons")}</span>
-              <input
-                type="checkbox"
-                checked={settings.showIcons}
-                onChange={(e) => update("showIcons", e.target.checked)}
-              />
+          </div>
+          <div className="panel sp-about">
+            <div className="panel-head">{t("settings.about")}</div>
+            <div className="panel-body">
+              <div className="row">
+                <span className="lbl">{t("app.name")}</span>
+                <span className="muted">v{platform?.app_version ?? "0.2.0"}</span>
+              </div>
+              <div className="row">
+                <span className="hint">{t("settings.about.statement")}</span>
+              </div>
+              <div className="row">
+                <span className="lbl">{t("settings.author")}</span>
+                <span>
+                  Jazeks · <AuthorLinks />
+                </span>
+              </div>
+              <div className="row">
+                <span className="lbl">{t("support.title")}</span>
+                <CoffeeButton />
+              </div>
+              <div className="row">
+                <span className="hint">{t("settings.contributors")}</span>
+              </div>
+              <div className="row">
+                <span className="lbl">{t("settings.license")}</span>
+                <span className="muted">MIT</span>
+              </div>
             </div>
           </div>
         </div>
-
-        <div className="panel">
-          <div className="panel-head">{t("lookup.title")}</div>
-          <div className="panel-body">
-            <div className="row">
-              <span className="lbl">{t("lookup.enable")}</span>
-              <input
-                type="checkbox"
-                checked={settings.onlineLookup}
-                onChange={(e) => update("onlineLookup", e.target.checked)}
-              />
-            </div>
-            <div className="row">
-              <span className="hint">{t("lookup.privacy")}</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="panel">
-          <div className="panel-head">{t("settings.platform")}</div>
-          <div className="panel-body">
-            <div className="row">
-              <span className="lbl">{t("settings.mode")}</span>
-              <span className="badge neutral">{platform?.mode ?? "-"}</span>
-            </div>
-            <div className="row">
-              <span className="lbl">{t("settings.mock")}</span>
-              <input
-                type="checkbox"
-                checked={settings.useMockData}
-                disabled={!platform?.is_windows}
-                onChange={(e) => update("useMockData", e.target.checked)}
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="panel">
-          <div className="panel-head">{t("settings.about")}</div>
-          <div className="panel-body">
-            <div className="row">
-              <span className="lbl">{t("app.name")}</span>
-              <span className="muted">v{platform?.app_version ?? "0.1.0"}</span>
-            </div>
-            <div className="row">
-              <span className="hint">{t("settings.about.statement")}</span>
-            </div>
-            <div className="row">
-              <span className="lbl">{t("settings.author")}</span>
-              <a
-                href={GITHUB_URL}
-                onClick={(e) => {
-                  e.preventDefault();
-                  if (isTauri) openExternal(GITHUB_URL);
-                  else window.open(GITHUB_URL, "_blank", "noopener");
-                }}
-              >
-                Jazeks · github.com/Jazekss
-              </a>
-            </div>
-            <div className="row">
-              <span className="lbl">{t("settings.license")}</span>
-              <span className="muted">MIT</span>
+        <div className="settings-col">
+          <div className="panel sp-pubs">
+            <div className="panel-head">{t("pubs.title")}</div>
+            <div className="panel-body">
+              <div className="row">
+                <span className="hint">{t("pubs.hint")}</span>
+              </div>
+              <PublishersCard />
             </div>
           </div>
         </div>

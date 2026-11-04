@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { I18nProvider } from "../lib/i18n";
+import { ScopeProvider } from "../lib/scopeFilter";
 import { Tabs } from "../components/Tabs";
 import { TableShell } from "../components/TableShell";
 import { Dashboard } from "../pages/Dashboard";
@@ -10,7 +11,11 @@ import { folderColumns } from "../lib/columns";
 import { demoFolders } from "../lib/demo";
 
 const wrap = (node: React.ReactNode) =>
-  render(<I18nProvider lang="en">{node}</I18nProvider>);
+  render(
+    <ScopeProvider>
+      <I18nProvider lang="en">{node}</I18nProvider>
+    </ScopeProvider>,
+  );
 
 describe("Tabs", () => {
   const tabs = [
@@ -80,7 +85,7 @@ describe("Page tabs", () => {
     expect(screen.getByRole("tab", { name: /Protected/ })).toBeInTheDocument();
   });
 
-  it("Apps & Games shows all five tabs", async () => {
+  it("Apps & Games shows all six tabs", async () => {
     wrap(<AppsGames />);
     await waitFor(() => {
       expect(
@@ -89,8 +94,9 @@ describe("Page tabs", () => {
     });
     for (const name of [
       /Windows Apps/,
-      /Games/,
-      /Portable/,
+      /^Games/,
+      /Portable games/,
+      /Portable apps/,
       /Leftovers/,
     ]) {
       expect(screen.getByRole("tab", { name })).toBeInTheDocument();
