@@ -691,6 +691,51 @@ pub async fn list_dir_children(
     .map_err(|e| e.to_string())
 }
 
+/// Instant listing of a directory (names, file sizes; folders unmeasured
+/// with size 0) so the tree shows structure before the slow measurement.
+#[tauri::command]
+pub async fn list_dir_quick(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<Vec<scanner::DirChild>, String> {
+    let private = private_map(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::new();
+        let Ok(rd) = std::fs::read_dir(&path) else {
+            return out;
+        };
+        for e in rd.flatten() {
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            let p = e.path();
+            if private.contains_key(&p.to_string_lossy().to_lowercase()) {
+                continue;
+            }
+            let md = e.metadata().ok();
+            let modified = md
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            out.push(scanner::DirChild {
+                name: e.file_name().to_string_lossy().to_string(),
+                path: p.to_string_lossy().to_string(),
+                is_dir: ft.is_dir(),
+                size_bytes: if ft.is_file() { md.map(|m| m.len()).unwrap_or(0) } else { 0 },
+                file_count: if ft.is_file() { 1 } else { 0 },
+                folder_count: 0,
+                modified_at: modified,
+            });
+        }
+        out
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// Recursive size tree for the Directory Tree page's treemap: one walk
 /// returns every descendant size, so block drilling needs no re-measure.
 #[tauri::command]

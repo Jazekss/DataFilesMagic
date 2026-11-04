@@ -148,6 +148,12 @@ export async function listDirChildren(path: string): Promise<DirChild[]> {
   return [];
 }
 
+/** Instant listing: folder names without measured sizes (size 0). */
+export async function listDirQuick(path: string): Promise<DirChild[]> {
+  if (isTauri) return invoke("list_dir_quick", { path });
+  return [];
+}
+
 /**
  * Navigates to the Directory Tree page with `path` as the root. The path
  * is stashed on `window` first so it survives the page mount.

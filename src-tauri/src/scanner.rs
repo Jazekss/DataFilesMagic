@@ -1501,7 +1501,7 @@ fn push_file_node(
     }
     if budget
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |b| {
-            (b > 0).then_some(b - 1)
+            b.checked_sub(1)
         })
         .is_err()
     {
@@ -1556,7 +1556,7 @@ fn walk_tree(
     // recording the individual structure.
     let take = budget
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |b| {
-            (b > 0).then_some(b - 1)
+            b.checked_sub(1)
         })
         .is_ok();
     if !take || depth >= TREE_MAX_DEPTH {

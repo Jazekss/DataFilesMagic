@@ -1,14 +1,31 @@
-import { useCallback, useEffect, useState } from "react";
-import type { FolderEntry, ScanReport } from "../types";
-import { getLastReport, isStructuralFolder } from "../lib/api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { FolderEntry, OnlineHit, ScanReport } from "../types";
+import {
+  getLastReport,
+  isStructuralFolder,
+  onlineIdentify,
+  setFolderOverride,
+} from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
 import { TableShell } from "../components/TableShell";
 import { DetailsModal } from "../components/DetailsModal";
 import { folderColumns, pathContextMenu } from "../lib/columns";
+import { buildFolderTree } from "../lib/collapse";
 
-type Tab = "unknown" | "appdata" | "gamedata" | "cache" | "ignored" | "empty";
+type Tab = "unknown" | "online" | "appdata" | "gamedata" | "cache" | "ignored";
 
+const norm = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
+
+/**
+ * Folders nobody claimed after the scan + owner attribution:
+ * - Unknown: no owner at all (portable apps, leftovers, user data);
+ * - Found online: the background Steam/Wikipedia lookup has a suggestion
+ *   (accept it with one click, or type your own owner);
+ * - Possible app / game data, cache, ignored.
+ * Structural folders (drive roots, Program Files, ProgramData, user
+ * profile, AppData\Local...) and container rows are never listed.
+ */
 export function UnknownFolders() {
   const { t } = useI18n();
   const { settings } = useSettings();
@@ -16,50 +33,147 @@ export function UnknownFolders() {
   const [notice, setNotice] = useState("");
   const [tab, setTab] = useState<Tab>("unknown");
   const [detail, setDetail] = useState<FolderEntry | null>(null);
+  const [hits, setHits] = useState<Record<string, OnlineHit>>({});
+  const [looking, setLooking] = useState(false);
 
   const load = useCallback(() => {
     getLastReport().then(setReport);
   }, []);
-
   useEffect(load, [load]);
 
-  const cols = folderColumns(t);
-  const folders = report?.folders ?? [];
-  const live = folders.filter((f) => f.exists !== false);
+  const targets = useMemo(() => report?.targets ?? [], [report]);
+  const live = useMemo(
+    () =>
+      (report?.folders ?? []).filter(
+        (f) =>
+          f.exists !== false &&
+          !f.is_container &&
+          f.risk !== "red" &&
+          !isStructuralFolder(f.path, targets),
+      ),
+    [report, targets],
+  );
+  // A folder inside an owned folder belongs to that owner - not unknown.
+  const ownedRoots = useMemo(
+    () => live.filter((f) => f.owner_app).map((f) => norm(f.path)),
+    [live],
+  );
+  const insideOwned = useCallback(
+    (f: FolderEntry) => {
+      const p = norm(f.path);
+      return ownedRoots.some((o) => p.startsWith(o + "\\"));
+    },
+    [ownedRoots],
+  );
 
-  const byTab: Record<Tab, typeof folders> = {
-    unknown: live.filter(
-      (f) =>
-        !f.is_ignored &&
-        f.risk !== "red" &&
-        !isStructuralFolder(f.path, report?.targets ?? []) &&
-        (f.detected_type === "unknown" ||
-          (!f.owner_app && f.confidence < 50)),
+  const unknownAll = useMemo(
+    () =>
+      live.filter(
+        (f) =>
+          !f.is_ignored &&
+          !f.owner_app &&
+          !insideOwned(f) &&
+          (f.detected_type === "unknown" ||
+            f.detected_type === "app_data" ||
+            f.detected_type.includes("portable") ||
+            f.confidence < 50),
+      ),
+    [live, insideOwned],
+  );
+
+  // Automatic background lookup for unknown names (cached in the backend).
+  useEffect(() => {
+    const names = [...new Set(unknownAll.map((f) => f.name))].slice(0, 40);
+    if (names.length === 0) return;
+    let stop = false;
+    setLooking(true);
+    onlineIdentify(names)
+      .then((list) => {
+        if (stop) return;
+        const m: Record<string, OnlineHit> = {};
+        for (const h of list) if (h.kind !== "unknown" && h.title) m[h.query] = h;
+        setHits(m);
+      })
+      .catch(() => {})
+      .finally(() => !stop && setLooking(false));
+    return () => {
+      stop = true;
+    };
+  }, [unknownAll]);
+
+  const withHint = (f: FolderEntry): FolderEntry => {
+    const h = hits[f.name];
+    if (!h) return f;
+    // Display-only copy: the suggestion shows in the Owner/Type columns
+    // until the user accepts it (right-click).
+    return {
+      ...f,
+      owner_app: `🌐 ${h.title}`,
+      owner_source: h.source,
+      detected_type: h.kind === "game" ? "game_data" : "app_data",
+      note: `${h.title} (${h.source})`,
+    };
+  };
+
+  const byTab: Record<Tab, FolderEntry[]> = {
+    unknown: unknownAll.filter((f) => !hits[f.name]),
+    online: unknownAll.filter((f) => hits[f.name]).map(withHint),
+    appdata: live.filter(
+      (f) => f.detected_type === "app_data" && !f.is_ignored && !insideOwned(f),
     ),
-    appdata: live.filter((f) => f.detected_type === "app_data" && !f.is_ignored),
     gamedata: live.filter(
       (f) =>
         !f.is_ignored &&
+        !insideOwned(f) &&
         (f.detected_type.includes("game") || f.detected_type.includes("save")),
     ),
     cache: live.filter((f) => f.risk === "green" && !f.is_ignored),
-    ignored: folders.filter((f) => f.is_ignored),
-    empty: [],
+    ignored: (report?.folders ?? []).filter((f) => f.is_ignored),
+  };
+
+  const rows = byTab[tab];
+  const tree = buildFolderTree(
+    rows,
+    (p) => isStructuralFolder(p, targets),
+    (path, kids) => ({
+      ...kids[0],
+      path,
+      name: path.split("\\").pop() || path,
+      parent_path: path.slice(0, path.lastIndexOf("\\")),
+      size_bytes: kids.reduce((s, k) => s + k.size_bytes, 0),
+      owner_app: null,
+      note: null,
+      is_container: true,
+      detected_type: "container",
+    }),
+  );
+
+  const accept = async (f: FolderEntry) => {
+    const h = hits[f.name];
+    if (!h) return;
+    await setFolderOverride(f.path, h.title, h.kind === "game" ? "game" : "app", `online: ${h.source}`);
+    setNotice(t("unknown.labelSaved"));
+    load();
   };
 
   const tabs = [
     { id: "unknown", label: t("unknown.tabUnknown"), count: byTab.unknown.length },
+    { id: "online", label: t("unknown.tabOnline"), count: byTab.online.length },
     { id: "appdata", label: t("unknown.tabAppData"), count: byTab.appdata.length },
     { id: "gamedata", label: t("unknown.tabGameData"), count: byTab.gamedata.length },
     { id: "cache", label: t("unknown.tabCache"), count: byTab.cache.length },
     { id: "ignored", label: t("unknown.tabIgnored"), count: byTab.ignored.length },
-    {
-      id: "empty",
-      label: t("unknown.tabEmpty"),
-      count: 0,
-      disabled: true,
-    },
   ];
+
+  const cols = folderColumns(t);
+  const baseMenu = pathContextMenu(t, cols, {
+    labels: true,
+    info: setDetail,
+    onChanged: () => {
+      setNotice(t("unknown.labelSaved"));
+      load();
+    },
+  });
 
   return (
     <>
@@ -68,9 +182,7 @@ export function UnknownFolders() {
           <h1>{t("unknown.title")}</h1>
           <div className="sub">{t("unknown.subtitle")}</div>
         </div>
-        <button className="btn" disabled title={t("unknown.lookupNote")}>
-          {t("unknown.lookupDisabled")}
-        </button>
+        {looking && <span className="muted">{t("apps.identifying")}</span>}
       </div>
 
       {notice && <div className="banner">{notice}</div>}
@@ -82,26 +194,29 @@ export function UnknownFolders() {
         onTabChange={(id) => setTab(id as Tab)}
         style={{ flex: 1 }}
         columns={cols}
-        rows={byTab[tab]}
+        rows={tree.rows}
+        treeParent={tree.parentOf}
         rowKey={(r) => r.path}
         tooltips={settings.tooltips}
-        contextMenu={pathContextMenu(t, cols, {
-          labels: true,
-          info: setDetail,
-          onChanged: () => {
-            setNotice(t("unknown.labelSaved"));
-            load();
-          },
-        })}
+        contextMenu={(row, col) => {
+          const items = baseMenu(row, col) ?? [];
+          if (hits[row.name]) {
+            return [
+              {
+                label: t("unknown.accept", { name: hits[row.name].title }),
+                onClick: () => void accept(row),
+              },
+              { separator: true },
+              ...items,
+            ];
+          }
+          return items;
+        }}
         onRowDblClick={setDetail}
         emptyText={t("unknown.empty")}
-        info={t("unknown.lookupNote")}
+        info={tab === "online" ? t("unknown.onlineHint") : t("unknown.hint")}
       />
-      <DetailsModal
-        entry={detail}
-        onClose={() => setDetail(null)}
-        onChanged={load}
-      />
+      <DetailsModal entry={detail} onClose={() => setDetail(null)} onChanged={load} />
     </>
   );
 }

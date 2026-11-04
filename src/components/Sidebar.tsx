@@ -43,12 +43,6 @@ const ICONS: Record<PageId, JSX.Element> = {
       <path d="M3 5h4l1.2 1.2H15V12" />
     </svg>
   ),
-  groups: (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor">
-      <path d="M1 4h5l1.5 1.5H15V13H1z" />
-      <path d="M4 8h8M4 11h5" />
-    </svg>
-  ),
   unknown: (
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor">
       <circle cx="8" cy="8" r="6" />
@@ -78,7 +72,6 @@ const ITEMS: { id: PageId; key: string }[] = [
   { id: "largefiles", key: "nav.largeFiles" },
   { id: "dirtree", key: "nav.dirtree" },
   { id: "unknown", key: "nav.unknown" },
-  { id: "groups", key: "nav.groups" },
   { id: "cleanup", key: "nav.cleanup" },
   { id: "settings", key: "nav.settings" },
 ];

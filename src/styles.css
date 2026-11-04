@@ -1397,3 +1397,23 @@ a { color: var(--accent); }
 .small { font-size: 11px; }
 .relink-list { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
 .relink-list td { padding: 3px 6px; border-bottom: 1px solid rgba(127,127,127,.15); word-break: break-all; }
+
+/* tree rows in DataTable */
+.tree-ind { display: inline-flex; align-items: center; }
+.tree-tog { width: 20px; height: 20px; padding: 0; margin-right: 4px; border: none; background: transparent; color: var(--accent); font-size: 15px; line-height: 20px; cursor: pointer; border-radius: 3px; }
+.tree-tog:hover { background: rgba(127,127,127,.18); }
+.tree-tog-sp { display: inline-block; width: 24px; }
+.tree-count { margin-left: 6px; font-size: 10px; opacity: .6; border: 1px solid rgba(127,127,127,.35); border-radius: 8px; padding: 0 5px; }
+
+/* scan targets: drives | folders | custom, 3 items per column */
+.tgt-blocks { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; }
+.tgt-block { border: 1px solid rgba(127,127,127,.22); border-radius: 6px; padding: 6px 8px; flex: 0 0 auto; }
+.tgt-block-h { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; opacity: .65; margin-bottom: 4px; }
+.tgt-grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(3, auto); gap: 4px 8px; align-items: center; }
+.tgt-add { font-size: 11px; padding: 2px 8px; }
+.tgt-private { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.tgt-private .tgt-block-h { margin: 0 4px 0 0; }
+
+/* bigger tree toggles */
+.dtree-tw { width: 20px !important; font-size: 15px; line-height: 1; color: var(--accent); border-radius: 3px; }
+.dtree-tw:hover { background: rgba(127,127,127,.18); }

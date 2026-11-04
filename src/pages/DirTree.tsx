@@ -10,6 +10,7 @@ import {
   getSetting,
   isTauri,
   listDirChildren,
+  listDirQuick,
   openPath,
   openTreemapWindow,
   parentOf,
@@ -204,6 +205,22 @@ export function DirTree() {
     [root, drives],
   );
 
+  // Stable callback: an inline one would re-create every child's load()
+  // on each parent render (and re-trigger measurements).
+  const onBusy = useCallback((p: string, busy: boolean) => {
+    if (busy) {
+      pending.current.add(p);
+    } else {
+      pending.current.delete(p);
+      setMeasuring((m) => {
+        const n = { ...m };
+        delete n[p];
+        return n;
+      });
+    }
+    setBusyTick((x) => x + 1);
+  }, []);
+
   const busyCount = pending.current.size;
   const measuringLine = Object.values(measuring).pop();
 
@@ -305,19 +322,7 @@ export function DirTree() {
               reveal={reveal}
               selected={selected}
               onSelect={(p) => setSelected(normPath(p))}
-              onBusy={(p, busy) => {
-                if (busy) {
-                  pending.current.add(p);
-                } else {
-                  pending.current.delete(p);
-                  setMeasuring((m) => {
-                    const n = { ...m };
-                    delete n[p];
-                    return n;
-                  });
-                }
-                setBusyTick((x) => x + 1);
-              }}
+              onBusy={onBusy}
             />
           ) : (
             <div className="empty-state">{t("dtree.pick")}</div>
@@ -399,7 +404,16 @@ function TreeDir({
   const [children, setChildren] = useState<DirChild[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  // Children listed instantly but folder sizes still being measured.
+  const [sizing, setSizing] = useState(false);
   const rowRef = useRef<HTMLDivElement>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   const me = normPath(node.path);
   const isSel = selected === me;
@@ -409,13 +423,30 @@ function TreeDir({
     setLoading(true);
     setFailed(false);
     onBusy(node.path, true);
+    // 1) instant structure, 2) measured sizes replace it when ready.
+    let quickShown = false;
+    listDirQuick(node.path)
+      .then((q) => {
+        if (!alive.current || q.length === 0) return;
+        setChildren((cur) => (cur === null ? orderChildren(q) : cur));
+        quickShown = true;
+        setSizing(true);
+        setLoading(false);
+      })
+      .catch(() => {});
     try {
-      setChildren(orderChildren(await listDirChildren(node.path)));
+      const full = await listDirChildren(node.path);
+      if (!alive.current) return;
+      setChildren(orderChildren(full));
     } catch {
-      setChildren([]);
-      setFailed(true);
+      if (!alive.current) return;
+      if (!quickShown) setChildren([]);
+      setFailed(!quickShown);
     } finally {
-      setLoading(false);
+      if (alive.current) {
+        setLoading(false);
+        setSizing(false);
+      }
       onBusy(node.path, false);
     }
   }, [node.path, onBusy]);
@@ -492,9 +523,11 @@ function TreeDir({
           {pct > 0 ? `${pct >= 1 ? pct.toFixed(0) : "<1"}%` : ""}
         </span>
         <span className="muted" style={{ width: 90, fontSize: 11 }}>
-          {children !== null
-            ? t("common.items", { count: children.length })
-            : fmtDate(node.modified_at)}
+          {sizing
+            ? t("dtree.measuring")
+            : children !== null
+              ? t("common.items", { count: children.length })
+              : fmtDate(node.modified_at)}
         </span>
       </div>
       {open && failed && (

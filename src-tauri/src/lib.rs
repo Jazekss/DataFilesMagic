@@ -107,6 +107,7 @@ pub fn run() {
             commands::open_path,
             commands::open_external,
             commands::list_dir_children,
+            commands::list_dir_quick,
             commands::dir_tree,
             commands::open_treemap_window,
             commands::treemap_window_exists,

@@ -38,3 +38,64 @@ export function collapseOwned<T extends Collapsible>(rows: T[]): { rows: T[]; hi
   }
   return { rows: out, hidden: rows.length - out.length };
 }
+
+/**
+ * Tree view for scan results. Every row nests under its nearest listed
+ * ancestor; siblings (2+) whose common parent folder is NOT listed get a
+ * synthesized group row (e.g. `ProgramData\NVIDIA Corporation` holding
+ * Nsight, Drs, ShadowPlay...). Scan roots / structural folders (drive
+ * roots, AppData\Local, user profile...) are never synthesized.
+ */
+export interface TreeRow extends Collapsible {
+  name: string;
+  parent_path: string;
+  size_bytes: number;
+  is_container?: boolean;
+}
+
+export function buildFolderTree<T extends TreeRow>(
+  rows: T[],
+  isStructural: (path: string) => boolean,
+  makeGroup: (path: string, children: T[]) => T,
+): { rows: T[]; parentOf: (row: T) => string | null } {
+  const byPath = new Map<string, T>();
+  for (const r of rows) byPath.set(norm(r.path), r);
+  // Synthesize missing vendor parents.
+  const orphansByParent = new Map<string, T[]>();
+  for (const r of rows) {
+    const parent = norm(r.parent_path || r.path.slice(0, r.path.lastIndexOf("\\")));
+    if (!parent || byPath.has(parent) || isStructural(parent)) continue;
+    // Only when no listed ancestor already holds it.
+    let anc = parent;
+    let held = false;
+    while (anc.lastIndexOf("\\") > 2) {
+      anc = anc.slice(0, anc.lastIndexOf("\\"));
+      if (byPath.has(anc)) {
+        held = true;
+        break;
+      }
+    }
+    if (held) continue;
+    const l = orphansByParent.get(parent);
+    if (l) l.push(r);
+    else orphansByParent.set(parent, [r]);
+  }
+  const all = [...rows];
+  for (const [parent, kids] of orphansByParent) {
+    if (kids.length < 2) continue;
+    const orig = kids[0].parent_path || parent;
+    const g = makeGroup(orig.replace(/[\\/]+$/, ""), kids);
+    all.push(g);
+    byPath.set(parent, g);
+  }
+  const parentOf = (r: T): string | null => {
+    let p = norm(r.path);
+    while (p.lastIndexOf("\\") > 2) {
+      p = p.slice(0, p.lastIndexOf("\\"));
+      const hit = byPath.get(p);
+      if (hit) return hit.path;
+    }
+    return null;
+  };
+  return { rows: all, parentOf };
+}

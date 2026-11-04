@@ -11,6 +11,7 @@ import {
   getSetting,
   identifyFolders,
   isTauri,
+  isStructuralFolder,
   markIdentifiedApp,
   openExternal,
   pauseScan,
@@ -36,7 +37,7 @@ import {
   lookupQueueSize,
 } from "../lib/lookup/lookupQueue";
 import { parentOf } from "../lib/api";
-import { collapseOwned } from "../lib/collapse";
+import { buildFolderTree } from "../lib/collapse";
 
 /** Short localized label for well-known scan targets, else the basename. */
 function targetLabel(t: TFunction, tgt: ScanTarget): string {
@@ -95,7 +96,12 @@ export function Scan() {
       getScanTargets(),
       getSetting("customTargets"),
       getSetting("scan.checked"),
-    ]).then(([list, customRaw, checkedRaw]) => {
+    ]).then(([rawList, customRaw, checkedRaw]) => {
+      // Profile sub-folders (Documents, Downloads, Saved Games) are covered
+      // by the user-folder target - only the profile itself is offered.
+      const list = rawList.filter(
+        (x) => !/\\users\\[^\\]+\\(documents|downloads|saved games)$/i.test(x.path),
+      );
       setTargets(list);
       let custom: string[] = [];
       try {
@@ -403,16 +409,41 @@ export function Scan() {
       : (report?.folders ?? []).filter((f) =>
           f.path.toLowerCase().startsWith(scope.toLowerCase()),
         );
-  // Only the app's main folder by default; subfolders on request.
-  const collapsed = collapseOwned(scopeRowsAll);
-  const scopeRows = showSub ? scopeRowsAll : collapsed.rows;
-  const subToggle = (
-    <button className="btn" onClick={() => setShowSub((v) => !v)}>
-      {showSub
-        ? t("scan.hideSub")
-        : t("scan.showSub", { count: collapsed.hidden })}
-    </button>
+  // Tree: subfolders nest under their parent (collapsed by default);
+  // vendor folders that were not listed get a synthesized group row.
+  const tree = buildFolderTree(
+    scopeRowsAll,
+    (p) => isStructuralFolder(p, report?.targets ?? []),
+    (path, kids): FolderEntry => ({
+      path,
+      name: path.split("\\").pop() || path,
+      parent_path: path.slice(0, path.lastIndexOf("\\")),
+      size_bytes: kids.reduce((s, k) => s + k.size_bytes, 0),
+      file_count: kids.reduce((s, k) => s + k.file_count, 0),
+      folder_count: kids.reduce((s, k) => s + k.folder_count + 1, 0),
+      modified_at: Math.max(...kids.map((k) => k.modified_at)),
+      detected_type: "container",
+      risk: kids.some((k) => k.risk === "red") ? "red" : kids[0].risk,
+      owner_app: kids.every((k) => k.owner_vendor && k.owner_vendor === kids[0].owner_vendor)
+        ? kids[0].owner_vendor!
+        : kids.every((k) => k.owner_app && k.owner_app === kids[0].owner_app)
+          ? kids[0].owner_app
+          : null,
+      owner_vendor: kids[0].owner_vendor ?? null,
+      confidence: 0,
+      is_ignored: false,
+      note: null,
+      exists: true,
+      last_verified_at: 0,
+      is_container: true,
+    }),
   );
+  const scopeRows = tree.rows;
+  // Count of top-level entries (what the user sees collapsed).
+  const topCount = scopeRows.filter((r) => tree.parentOf(r) === null).length;
+  void showSub;
+  void setShowSub;
+  const subToggle = null;
   // Owner grouping for the collapsible results view - same rows, one
   // expandable section per VENDOR (all NVIDIA products under "NVIDIA",
   // Steam under "Valve", ...) falling back to the app name.
@@ -486,6 +517,31 @@ export function Scan() {
       const kb = b.kind === "system" ? 0 : 1;
       return ka - kb || sysOrder(a.path) - sysOrder(b.path);
     });
+
+  const multiProfile = profileTargets.length > 1;
+  const profName = (p: string) => {
+    const m = p.match(/\\users\\([^\\]+)/i);
+    return m ? m[1] : "";
+  };
+  const folderBlock: { path: string; label: string }[] = [
+    ...profileTargets.map((pt) => ({
+      path: pt.path,
+      label: `${t("scan.userProfile")} (${profName(pt.path)})`,
+    })),
+    ...folderTargets
+      .filter(isAppData)
+      .sort((a, b) => a.path.localeCompare(b.path))
+      .map((x) => {
+        const zone = x.path.split(/[\\/]/).pop() ?? "";
+        return {
+          path: x.path,
+          label: `AppData/${zone}` + (multiProfile ? ` · ${profName(x.path)}` : ""),
+        };
+      }),
+    ...otherFolderTargets.map((x) => ({ path: x.path, label: targetLabel(t, x) })),
+  ];
+  void appdataPaths;
+  void toggleMany;
 
   const progressBody = (
     <>
@@ -594,20 +650,6 @@ export function Scan() {
           </button>
           <button
             className="btn"
-            onClick={() => openFolderModal(false)}
-            title={t("scan.addCustomHover")}
-          >
-            {t("scan.addCustom")}
-          </button>
-          <button
-            className="btn"
-            onClick={() => openFolderModal(true)}
-            title={t("scan.addPrivateHover")}
-          >
-            {t("scan.addPrivate")}
-          </button>
-          <button
-            className="btn"
             onClick={() => setDeniedOpen(true)}
             disabled={!report || report.denied_paths.length === 0}
           >
@@ -619,85 +661,42 @@ export function Scan() {
               custom targets live on their own scrollable row, private
               exclusions are always the last band. Each band scrolls
               sideways (never vertically); full path = tooltip. */}
-          <div className="tgt-flow">
-            <div className="tgt-defaults">
-              {driveTargets.map((d) => (
-                <label
-                  className="check tgt-chip"
-                  key={d.path}
-                  title={d.path}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked.has(d.path)}
-                    onChange={(e) => toggle(d.path, e.target.checked)}
-                  />
-                  <span className="mono">{d.path}</span>
-                </label>
-              ))}
-              {appdataPaths.length > 0 && (
-                <label
-                  className="check tgt-chip"
-                  key="appdata"
-                  title={appdataPaths.join("\n")}
-                >
-                  <input
-                    type="checkbox"
-                    checked={appdataPaths.every((p) => checked.has(p))}
-                    ref={(el) => {
-                      if (el) {
-                        const some = appdataPaths.some((p) => checked.has(p));
-                        el.indeterminate =
-                          some && !appdataPaths.every((p) => checked.has(p));
-                      }
-                    }}
-                    onChange={(e) =>
-                      toggleMany(appdataPaths, e.target.checked)
-                    }
-                  />
-                  <span>{t("scope.appdata")}</span>
-                </label>
-              )}
-              {profileTargets.map((pt) => (
-                <label
-                  className="check tgt-chip"
-                  key={pt.path}
-                  title={pt.path}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked.has(pt.path)}
-                    onChange={(e) => toggle(pt.path, e.target.checked)}
-                  />
-                  <span>
-                    {t("scan.userProfile")} (
-                    {pt.path.split(/[\\/]/).filter(Boolean).pop()})
-                  </span>
-                </label>
-              ))}
-              {otherFolderTargets.map((tgt) => (
-                <label
-                  className="check tgt-chip"
-                  key={tgt.path}
-                  title={tgt.path}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked.has(tgt.path)}
-                    onChange={(e) => toggle(tgt.path, e.target.checked)}
-                  />
-                  <span>{targetLabel(t, tgt)}</span>
-                </label>
-              ))}
+          <div className="tgt-blocks">
+            <div className="tgt-block">
+              <div className="tgt-block-h">{t("scan.blockDrives")}</div>
+              <div className="tgt-grid">
+                {driveTargets.map((d) => (
+                  <label className="check tgt-chip" key={d.path} title={d.path}>
+                    <input
+                      type="checkbox"
+                      checked={checked.has(d.path)}
+                      onChange={(e) => toggle(d.path, e.target.checked)}
+                    />
+                    <span className="mono">{d.path}</span>
+                  </label>
+                ))}
+              </div>
             </div>
-            {customTargets.length > 0 && (
-              <div className="tgt-row">
+            <div className="tgt-block">
+              <div className="tgt-block-h">{t("scan.blockFolders")}</div>
+              <div className="tgt-grid">
+                {folderBlock.map((x) => (
+                  <label className="check tgt-chip" key={x.path} title={x.path}>
+                    <input
+                      type="checkbox"
+                      checked={checked.has(x.path)}
+                      onChange={(e) => toggle(x.path, e.target.checked)}
+                    />
+                    <span>{x.label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="tgt-block">
+              <div className="tgt-block-h">{t("scan.blockCustom")}</div>
+              <div className="tgt-grid">
                 {customTargets.map((c) => (
-                  <label
-                    className="check tgt-chip is-custom"
-                    key={c}
-                    title={c}
-                  >
+                  <label className="check tgt-chip is-custom" key={c} title={c}>
                     <input
                       type="checkbox"
                       checked={checked.has(c)}
@@ -719,33 +718,43 @@ export function Scan() {
                     </button>
                   </label>
                 ))}
+                <button
+                  className="btn tgt-add"
+                  onClick={() => openFolderModal(false)}
+                  title={t("scan.addCustomHover")}
+                >
+                  + {t("scan.addCustom")}
+                </button>
               </div>
-            )}
-            {privates.length > 0 && (
-              <div className="tgt-row">
-                {privates.map((p) => (
-                  <div
-                    className="tgt-chip is-private"
-                    key={p.path}
-                    title={`${p.path} — ${t(`scan.private_${p.mode}`)}`}
-                  >
-                    <span className="mono">
-                      {p.path
-                        .replace(/[\\/]+$/, "")
-                        .split(/[\\/]/)
-                        .pop() || p.path}
-                    </span>
-                    <button
-                      className="tgt-x"
-                      title={t("scan.remove")}
-                      onClick={() => removePrivate(p.path)}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ))}
+            </div>
+          </div>
+          <div className="tgt-private">
+            <span className="tgt-block-h">{t("scan.blockPrivate")}</span>
+            {privates.map((p) => (
+              <div
+                className="tgt-chip is-private"
+                key={p.path}
+                title={`${p.path} — ${t(`scan.private_${p.mode}`)}`}
+              >
+                <span className="mono">
+                  {p.path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p.path}
+                </span>
+                <button
+                  className="tgt-x"
+                  title={t("scan.remove")}
+                  onClick={() => removePrivate(p.path)}
+                >
+                  ✕
+                </button>
               </div>
-            )}
+            ))}
+            <button
+              className="btn tgt-add"
+              onClick={() => openFolderModal(true)}
+              title={t("scan.addPrivateHover")}
+            >
+              + {t("scan.addPrivate")}
+            </button>
           </div>
         </div>
       </div>
@@ -829,7 +838,7 @@ export function Scan() {
           tableId="scan_results"
           title={
             report
-              ? `${t("scan.results")} (${scopeRows.length})`
+              ? `${t("scan.results")} (${topCount})`
               : t("scan.results")
           }
           columns={fCols}
@@ -838,6 +847,7 @@ export function Scan() {
           onTabChange={setScope}
           rows={scopeRows}
           rowKey={(r) => r.path}
+          treeParent={tree.parentOf}
           tooltips={settings.tooltips}
           contextMenu={pathContextMenu(t, fCols, {
             info: setDetail,

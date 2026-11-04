@@ -22,7 +22,6 @@ import { AppDataPage } from "./pages/AppDataPage";
 import { LargeFiles } from "./pages/LargeFiles";
 import { DirTree } from "./pages/DirTree";
 import { UnknownFolders } from "./pages/UnknownFolders";
-import { Groups } from "./pages/Groups";
 import { SafeCleanup } from "./pages/SafeCleanup";
 import { Settings } from "./pages/Settings";
 import { useI18n } from "./lib/i18n";
@@ -94,7 +93,6 @@ const PAGE_IDS: PageId[] = [
   "largefiles",
   "dirtree",
   "unknown",
-  "groups",
   "cleanup",
   "settings",
 ];
@@ -271,7 +269,6 @@ function Shell() {
             {page === "largefiles" && <LargeFiles />}
             {page === "dirtree" && <DirTree />}
             {page === "unknown" && <UnknownFolders />}
-            {page === "groups" && <Groups />}
             {page === "cleanup" && <SafeCleanup />}
             {page === "settings" && <Settings />}
           </main>

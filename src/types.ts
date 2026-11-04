@@ -213,6 +213,5 @@ export type PageId =
   | "largefiles"
   | "dirtree"
   | "unknown"
-  | "groups"
   | "cleanup"
   | "settings";

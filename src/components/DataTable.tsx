@@ -63,6 +63,12 @@ export interface DataTableProps<T> {
   onRowDblClick?: (row: T) => void;
   /** Extra row css class, e.g. "is-new" for entries first seen now. */
   rowClassName?: (row: T) => string | undefined;
+  /**
+   * Tree mode: returns the rowKey of the row's parent (or null). Rows whose
+   * parent is in `rows` are nested under it - collapsed by default, with a
+   * toggle arrow in the first column. Sorting applies within each level.
+   */
+  treeParent?: (row: T) => string | null;
 }
 
 export function DataTable<T>({
@@ -84,6 +90,7 @@ export function DataTable<T>({
   info,
   onRowDblClick,
   rowClassName,
+  treeParent,
 }: DataTableProps<T>) {
   const { t } = useI18n();
   const [prefs, setPrefs] = useState<Record<string, ColState>>({});
@@ -152,6 +159,45 @@ export function DataTable<T>({
       return String(va).localeCompare(String(vb)) * mult;
     });
   }, [rows, sort, columns]);
+
+  // Tree mode: flatten top-level rows + children of expanded nodes.
+  const [openKeys, setOpenKeys] = useState<Set<string>>(new Set());
+  const tree = useMemo(() => {
+    if (!treeParent) return null;
+    const keys = new Set(sortedRows.map(rowKey));
+    const kids = new Map<string, T[]>();
+    const top: T[] = [];
+    for (const r of sortedRows) {
+      const p = treeParent(r);
+      if (p && p !== rowKey(r) && keys.has(p)) {
+        const l = kids.get(p);
+        if (l) l.push(r);
+        else kids.set(p, [r]);
+      } else top.push(r);
+    }
+    const out: { row: T; depth: number; nKids: number }[] = [];
+    const walk = (list: T[], depth: number) => {
+      for (const r of list) {
+        const k = rowKey(r);
+        const ch = kids.get(k) ?? [];
+        out.push({ row: r, depth, nKids: ch.length });
+        if (ch.length && openKeys.has(k)) walk(ch, depth + 1);
+      }
+    };
+    walk(top, 0);
+    return out;
+  }, [treeParent, sortedRows, rowKey, openKeys]);
+  const toggleOpen = (k: string) =>
+    setOpenKeys((prev) => {
+      const n = new Set(prev);
+      if (n.has(k)) n.delete(k);
+      else n.add(k);
+      return n;
+    });
+  const viewRows: T[] = tree ? tree.map((x) => x.row) : sortedRows;
+  const treeInfo = new Map(
+    (tree ?? []).map((x) => [rowKey(x.row), x] as const),
+  );
 
   // Track the scroll container's size so the table can exactly fill it
   // (a spacer column absorbs the remainder - resizing one column never
@@ -396,7 +442,7 @@ export function DataTable<T>({
 
   // Visible row window: pad rows keep the scrollbar at the true height.
   const OVERSCAN = 8;
-  const rowCount = sortedRows.length;
+  const rowCount = viewRows.length;
   const startIdx = Math.max(0, Math.floor(scrollTop / rowH) - OVERSCAN);
   const endIdx = Math.min(
     rowCount,
@@ -404,7 +450,7 @@ export function DataTable<T>({
   );
   const topPad = startIdx * rowH;
   const botPad = Math.max(0, (rowCount - endIdx) * rowH);
-  const slice = sortedRows.slice(startIdx, endIdx);
+  const slice = viewRows.slice(startIdx, endIdx);
   const padTd = (h: number) => (
     <tr aria-hidden="true">
       <td
@@ -581,7 +627,38 @@ export function DataTable<T>({
                         onRowContext(e, row, c.def.id);
                       }}
                     >
+                      {i === 0 && tree && (() => {
+                        const ti = treeInfo.get(rowKey(row));
+                        if (!ti) return null;
+                        return (
+                          <span
+                            className="tree-ind"
+                            style={{ paddingLeft: ti.depth * 16 }}
+                          >
+                            {ti.nKids > 0 ? (
+                              <button
+                                className="tree-tog"
+                                title={String(ti.nKids)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleOpen(rowKey(row));
+                                }}
+                                onDoubleClick={(e) => e.stopPropagation()}
+                              >
+                                {openKeys.has(rowKey(row)) ? "▾" : "▸"}
+                              </button>
+                            ) : (
+                              <span className="tree-tog-sp" />
+                            )}
+                          </span>
+                        );
+                      })()}
                       {c.def.render ? c.def.render(row) : text}
+                      {i === 0 && tree && (treeInfo.get(rowKey(row))?.nKids ?? 0) > 0 && (
+                        <span className="tree-count">
+                          {treeInfo.get(rowKey(row))!.nKids}
+                        </span>
+                      )}
                     </td>
                   );
                   return i === spacerBeforeIndex && spacerW > 0
