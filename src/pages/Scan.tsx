@@ -64,6 +64,7 @@ export function Scan() {
   const [customTargets, setCustomTargets] = useState<string[]>([]);
   const [customApps, setCustomApps] = useState<{ path: string }[]>([]);
   const [privates, setPrivates] = useState<{ path: string; mode: string }[]>([]);
+  const [allUsers, setAllUsers] = useState(false);
   const [folderOpen, setFolderOpen] = useState(false);
   const [fPath, setFPath] = useState("");
   const [fName, setFName] = useState("");
@@ -100,7 +101,7 @@ export function Scan() {
       // Profile sub-folders (Documents, Downloads, Saved Games) are covered
       // by the user-folder target - only the profile itself is offered.
       const list = rawList.filter(
-        (x) => !/\\users\\[^\\]+\\(documents|downloads|saved games)$/i.test(x.path),
+        (x) => !/\\users\\[^\\]+\\(downloads|saved games)$/i.test(x.path),
       );
       setTargets(list);
       let custom: string[] = [];
@@ -122,6 +123,7 @@ export function Scan() {
       setChecked(new Set(sysDrive ? [sysDrive.path] : []));
     });
     getLastReport().then(setReport);
+    getSetting("scan.allUsers").then((v) => setAllUsers(v === "1"));
     getSetting("customApps").then((v) => {
       try {
         const list = v ? (JSON.parse(v) as { path: string }[]) : [];
@@ -204,7 +206,10 @@ export function Scan() {
   const paused = !!progress?.paused && running;
 
   const start = useCallback(async (merge = false) => {
-    const all = [...checked].filter(Boolean);
+    const hidden = new Set(
+      allUsers ? [] : targets.filter((x) => x.kind === "other_user").map((x) => x.path),
+    );
+    const all = [...checked].filter((p) => p && !hidden.has(p));
     if (all.length === 0) return;
     setRunning(true);
     setProgress(null);
@@ -221,7 +226,7 @@ export function Scan() {
       setRunning(false);
       setScanOpen(false);
     }
-  }, [checked]);
+  }, [checked, allUsers, targets]);
 
   const cancel = useCallback(async () => {
     await cancelScan();
@@ -518,28 +523,39 @@ export function Scan() {
       return ka - kb || sysOrder(a.path) - sysOrder(b.path);
     });
 
-  const multiProfile = profileTargets.length > 1;
   const profName = (p: string) => {
     const m = p.match(/\\users\\([^\\]+)/i);
     return m ? m[1] : "";
   };
-  const folderBlock: { path: string; label: string }[] = [
-    ...profileTargets.map((pt) => ({
+  // Primary user: profile, AppData Local/LocalLow/Roaming, Documents;
+  // other users (only with "All users"): just their profile folder.
+  const primaryTargets = folderTargets.filter((x) => x.kind === "user");
+  const otherUsers = folderTargets.filter((x) => x.kind === "other_user");
+  const folderBlock: { path: string; label: string; other?: boolean }[] = [
+    ...primaryTargets.filter(isProfileRoot).map((pt) => ({
       path: pt.path,
       label: `${t("scan.userProfile")} (${profName(pt.path)})`,
     })),
-    ...folderTargets
+    ...primaryTargets
       .filter(isAppData)
-      .sort((a, b) => a.path.localeCompare(b.path))
-      .map((x) => {
-        const zone = x.path.split(/[\\/]/).pop() ?? "";
-        return {
+      .map((x) => ({ path: x.path, label: `AppData/${x.path.split(/[\\/]/).pop() ?? ""}` })),
+    ...primaryTargets
+      .filter((x) => !isAppData(x) && !isProfileRoot(x))
+      .map((x) => ({ path: x.path, label: targetLabel(t, x) })),
+    ...folderTargets
+      .filter((x) => x.kind === "system")
+      .sort((a, b) => sysOrder(a.path) - sysOrder(b.path))
+      .map((x) => ({ path: x.path, label: targetLabel(t, x) })),
+    ...(allUsers
+      ? otherUsers.map((x) => ({
           path: x.path,
-          label: `AppData/${zone}` + (multiProfile ? ` · ${profName(x.path)}` : ""),
-        };
-      }),
-    ...otherFolderTargets.map((x) => ({ path: x.path, label: targetLabel(t, x) })),
+          label: `${t("scan.userProfile")} (${profName(x.path)})`,
+          other: true,
+        }))
+      : []),
   ];
+  void otherFolderTargets;
+  void profileTargets;
   void appdataPaths;
   void toggleMany;
 
@@ -630,7 +646,9 @@ export function Scan() {
             className="btn"
             onClick={() => {
               const next = new Set([
-                ...targets.map((x) => x.path),
+                ...targets
+                  .filter((x) => allUsers || x.kind !== "other_user")
+                  .map((x) => x.path),
                 ...customTargets,
               ]);
               setChecked(next);
@@ -639,6 +657,19 @@ export function Scan() {
           >
             {t("scan.selectAll")}
           </button>
+          {otherUsers.length > 0 && (
+            <label className="check" title={otherUsers.map((x) => x.path).join("\n")}>
+              <input
+                type="checkbox"
+                checked={allUsers}
+                onChange={(e) => {
+                  setAllUsers(e.target.checked);
+                  setSetting("scan.allUsers", e.target.checked ? "1" : "0");
+                }}
+              />
+              <span>{t("scan.allUsers", { n: otherUsers.length })}</span>
+            </label>
+          )}
           <button
             className="btn"
             onClick={() => {
@@ -654,6 +685,20 @@ export function Scan() {
             disabled={!report || report.denied_paths.length === 0}
           >
             {t("scan.deniedBtn", { count: report?.denied_paths.length ?? 0 })}
+          </button>
+          <button
+            className="btn"
+            onClick={() => openFolderModal(true)}
+            title={t("scan.addPrivateHover")}
+          >
+            + {t("scan.addPrivate")}
+          </button>
+          <button
+            className="btn"
+            onClick={() => openFolderModal(false)}
+            title={t("scan.addCustomHover")}
+          >
+            + {t("scan.addCustom")}
           </button>
         </div>
         <div className="panel-body">
@@ -718,13 +763,9 @@ export function Scan() {
                     </button>
                   </label>
                 ))}
-                <button
-                  className="btn tgt-add"
-                  onClick={() => openFolderModal(false)}
-                  title={t("scan.addCustomHover")}
-                >
-                  + {t("scan.addCustom")}
-                </button>
+                {customTargets.length === 0 && (
+                  <span className="muted small">{t("scan.noCustom")}</span>
+                )}
               </div>
             </div>
           </div>
@@ -748,13 +789,7 @@ export function Scan() {
                 </button>
               </div>
             ))}
-            <button
-              className="btn tgt-add"
-              onClick={() => openFolderModal(true)}
-              title={t("scan.addPrivateHover")}
-            >
-              + {t("scan.addPrivate")}
-            </button>
+            {privates.length === 0 && <span className="muted small">-</span>}
           </div>
         </div>
       </div>

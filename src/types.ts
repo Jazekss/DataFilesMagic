@@ -209,6 +209,7 @@ export type PageId =
   | "dashboard"
   | "scan"
   | "apps"
+  | "uninstall"
   | "appdata"
   | "largefiles"
   | "dirtree"

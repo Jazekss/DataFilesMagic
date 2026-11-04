@@ -173,15 +173,28 @@ pub fn scan_targets() -> Vec<ScanTarget> {
     };
 
     tgt(root.clone(), &root, "drive");
+    // Primary (interactive) user: profile + AppData zones + Documents.
+    // Other real profiles under <sys>\Users: the profile root only, kind
+    // "other_user" (shown in the UI behind the "All users" toggle).
+    // Service/sandbox profiles outside \Users (MariaDB...) are skipped.
+    let primary = PathBuf::from(primary_profile());
+    let users_dir = format!("{}\\users\\", drive.to_lowercase());
     for profile in user_profiles() {
+        let pl = profile.to_string_lossy().to_lowercase();
+        if !pl.starts_with(&users_dir) {
+            continue;
+        }
+        let is_primary = pl == primary.to_string_lossy().to_lowercase();
+        if !is_primary {
+            tgt(profile.to_string_lossy().to_string(), &root, "other_user");
+            continue;
+        }
         tgt(profile.to_string_lossy().to_string(), &root, "user");
         for sub in [
             r"AppData\Local",
-            r"AppData\Roaming",
             r"AppData\LocalLow",
+            r"AppData\Roaming",
             "Documents",
-            "Downloads",
-            "Saved Games",
         ] {
             tgt(profile.join(sub).to_string_lossy().to_string(), &root, "user");
         }

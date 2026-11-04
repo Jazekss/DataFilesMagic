@@ -1,103 +1,95 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type {
   FolderEntry,
   InstalledApp,
+  Leftover,
   ScanProgress,
   ScanReport,
 } from "../types";
 import {
   cancelScan,
+  cleanupLeftovers,
   fmtBytes,
-  fmtDate,
   getAppDataRoots,
   getLastReport,
   getPrimaryProfile,
+  isStructuralFolder,
   isTauri,
   listInstalledApps,
   listLauncherGames,
   openPath,
   startScan,
 } from "../lib/api";
-import { UninstallDialog } from "../components/UninstallDialog";
 import { useI18n } from "../lib/i18n";
-import { ContextMenu, type CtxState } from "../components/ContextMenu";
+import { useSettings } from "../lib/settings";
+import type { CtxItem } from "../components/ContextMenu";
+import { TableShell } from "../components/TableShell";
 import { DetailsModal } from "../components/DetailsModal";
 import { FolderBrowser } from "../components/FolderBrowser";
-import { copyText } from "../lib/columns";
+import { copyText, folderColumns } from "../lib/columns";
 import { folderActionItems } from "../components/FolderActions";
-import { collapseOwned } from "../lib/collapse";
+import { buildFolderTree } from "../lib/collapse";
+import { UninstallDialog } from "../components/UninstallDialog";
 
-type Zone = { key: string; label: string; root: string };
-type Profile = { name: string; path: string; zones: Zone[]; primary: boolean };
+type Zone = { id: string; label: string; root: string; primary: boolean };
 
-const ZONE_KEYS: [string, string][] = [
-  ["local", "Local"],
-  ["locallow", "LocalLow"],
-  ["roaming", "Roaming"],
-];
+const norm = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
 
-/** Groups raw `appdata_roots()` paths into per-profile zone sets. */
-function buildProfiles(roots: string[], primaryPath: string): Profile[] {
-  const norm = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
-  const map = new Map<string, Profile>();
-  for (const r of roots) {
-    const m = r.replace(/[\\/]+$/, "").match(/^(.*)\\appdata\\[^\\]+$/i);
-    const profPath = m ? m[1] : r;
-    const key = norm(profPath);
-    let p = map.get(key);
-    if (!p) {
-      p = {
-        name:
-          profPath.split(/[\\/]/).filter(Boolean).pop() || profPath,
-        path: profPath,
-        zones: [],
-        primary: norm(profPath) === norm(primaryPath),
-      };
-      map.set(key, p);
-    }
-    const zk = ZONE_KEYS.find(([, l]) =>
-      r.toLowerCase().endsWith(`\\${l.toLowerCase()}`),
-    );
-    p.zones.push({ key: zk?.[0] ?? "local", label: zk?.[1] ?? "?", root: r });
-  }
-  const out = [...map.values()];
-  out.sort((a, b) =>
-    a.primary === b.primary ? a.name.localeCompare(b.name) : a.primary ? -1 : 1,
-  );
-  return out;
+/** One tab per AppData zone: primary profile first, other profiles after. */
+function buildZones(roots: string[], primaryPath: string): Zone[] {
+  const prim = norm(primaryPath);
+  const out: Zone[] = roots.map((r) => {
+    const m = r.replace(/[\\/]+$/, "").match(/^(.*)\\appdata\\([^\\]+)$/i);
+    const prof = m ? m[1] : r;
+    const zone = m ? m[2] : r;
+    const primary = norm(prof) === prim;
+    const user = prof.split(/[\\/]/).filter(Boolean).pop() ?? "";
+    return {
+      id: r,
+      root: r,
+      primary,
+      label: primary ? zone : `${user} · ${zone}`,
+    };
+  });
+  const order = (z: Zone) =>
+    (z.primary ? 0 : 10) +
+    (["local", "locallow", "roaming"].indexOf(z.label.split(" · ").pop()!.toLowerCase()) + 1);
+  return out.sort((a, b) => order(a) - order(b) || a.label.localeCompare(b.label));
 }
 
-/** FolderEntry rows directly under a zone root (all known owners). */
+/** Rows strictly under a zone root. */
 function zoneRows(folders: FolderEntry[], zoneRoot: string): FolderEntry[] {
-  const lp = zoneRoot.replace(/[\\/]+$/, "").toLowerCase();
+  const lp = norm(zoneRoot);
   return folders.filter((f) => {
-    const p = f.path.replace(/[\\/]+$/, "").toLowerCase();
-    // The zone's own entry and deeper-nested rows are all wanted: the
-    // immediate children plus listed sub-dirs, but not the root itself.
-    return p.startsWith(lp + "\\") && p !== lp;
+    const p = norm(f.path);
+    return p.startsWith(lp + "\\") && f.exists !== false;
   });
 }
 
 export function AppDataPage() {
   const { t } = useI18n();
+  const { settings } = useSettings();
   const [roots, setRoots] = useState<string[]>([]);
   const [primary, setPrimary] = useState("");
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [report, setReport] = useState<ScanReport | null>(null);
   const [apps, setApps] = useState<InstalledApp[]>([]);
-  const [open, setOpen] = useState<Set<string>>(new Set());
-  const [ctx, setCtx] = useState<CtxState | null>(null);
+  const [tab, setTab] = useState("");
   const [detail, setDetail] = useState<FolderEntry | null>(null);
   const [browse, setBrowse] = useState<FolderEntry | null>(null);
   const [uninst, setUninst] = useState<InstalledApp | null>(null);
+  const [del, setDel] = useState<FolderEntry | null>(null);
+  const [delMsg, setDelMsg] = useState("");
   const unlisten = useRef<(() => void) | null>(null);
+
+  const reload = useCallback(() => getLastReport().then(setReport), []);
 
   useEffect(() => {
     getAppDataRoots().then(setRoots);
     getPrimaryProfile().then(setPrimary);
-    getLastReport().then(setReport);
+    reload();
     listInstalledApps()
       .then(setApps)
       .catch(() => setApps([]));
@@ -109,52 +101,75 @@ export function AppDataPage() {
         setProgress(e.payload);
         if (e.payload.done) {
           setRunning(false);
-          getLastReport().then(setReport);
+          reload();
         }
       }).then((u) => {
         unlisten.current = u;
       });
     }
     return () => unlisten.current?.();
-  }, []);
+  }, [reload]);
+
+  const folders = useMemo(() => report?.folders ?? [], [report]);
+  // Zones of other profiles only appear when the scan has data for them.
+  const zones = buildZones(roots, primary).filter(
+    (z) => z.primary || zoneRows(folders, z.root).length > 0,
+  );
+  const active = zones.find((z) => z.id === tab) ?? zones[0];
 
   const run = useCallback(async () => {
+    const primaryRoots = buildZones(roots, primary)
+      .filter((z) => z.primary)
+      .map((z) => z.root);
     setRunning(true);
     try {
-      await startScan(roots, true);
+      await startScan(primaryRoots.length ? primaryRoots : roots, true);
       if (!isTauri) {
         setRunning(false);
-        getLastReport().then(setReport);
+        reload();
       }
     } catch {
       setRunning(false);
     }
-  }, [roots]);
+  }, [roots, primary, reload]);
 
-  const folders = report?.folders ?? [];
-  const profiles = buildProfiles(roots, primary);
-
-  const appByOwner = new Map(
-    apps.map((a) => [a.name.toLowerCase(), a] as const),
-  );
+  const appByOwner = new Map(apps.map((a) => [a.name.toLowerCase(), a] as const));
   const appFor = (f: FolderEntry) =>
     f.owner_app ? appByOwner.get(f.owner_app.toLowerCase()) : undefined;
   const relatedFor = (f: FolderEntry) =>
-    folders.filter(
-      (x) => x.owner_app && x.owner_app === f.owner_app && x.path !== f.path,
-    );
+    folders.filter((x) => x.owner_app && x.owner_app === f.owner_app && x.path !== f.path);
+  // Safe to delete: no owner (leftover) or pure cache, never RED, never
+  // a zone root/container. The backend re-validates every path.
+  const deletable = (f: FolderEntry) =>
+    !f.is_container &&
+    f.risk !== "red" &&
+    (!f.owner_app || f.risk === "green") &&
+    !isStructuralFolder(f.path, report?.targets ?? []);
 
-  const toggle = (key: string) =>
-    setOpen((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  const rows = active ? zoneRows(folders, active.root) : [];
+  const tree = buildFolderTree(
+    rows,
+    (p) => isStructuralFolder(p, report?.targets ?? []) || (!!active && norm(p) === norm(active.root)),
+    (path, kids) => ({
+      ...kids[0],
+      path,
+      name: path.split("\\").pop() || path,
+      parent_path: path.slice(0, path.lastIndexOf("\\")),
+      size_bytes: kids.reduce((s, k) => s + k.size_bytes, 0),
+      owner_app: kids[0].owner_vendor ?? null,
+      is_container: true,
+      detected_type: "container",
+    }),
+  );
+  const cols = folderColumns(t, {
+    hide: ["files", "folders", "confidence", "modified"],
+    show: ["owner", "created"],
+  });
 
-  const rowMenu = (f: FolderEntry) => {
+  const rowMenu = (f: FolderEntry): CtxItem[] => {
     const app = appFor(f);
-    return [
+    const items: CtxItem[] = [
+      { label: t("ctx.info"), onClick: () => setDetail(f) },
       { label: t("ctx.openFolder"), onClick: () => openPath(f.path) },
       {
         label: t("ctx.openAppFolder"),
@@ -163,110 +178,56 @@ export function AppDataPage() {
       },
       { label: t("ctx.browse"), onClick: () => setBrowse(f) },
       { separator: true },
-      {
-        label: t("ctx.copyName"),
-        onClick: () => copyText(f.name),
-      },
+      { label: t("ctx.copyName"), onClick: () => copyText(f.name) },
       { label: t("ctx.copyPath"), onClick: () => copyText(f.path) },
-      ...folderActionItems(
-        t,
-        f,
-        () => getLastReport().then(setReport),
-        app?.install_location,
-      ),
-      {
-        label: t("ctx.uninstallClean"),
-        disabled: !app,
-        onClick: () => app && setUninst(app),
-      },
-      { separator: true },
-      { label: t("ctx.details"), onClick: () => setDetail(f) },
+      ...folderActionItems(t, f, reload, app?.install_location),
     ];
+    if (app) {
+      items.push({ label: t("ctx.uninstallClean"), onClick: () => setUninst(app) });
+    }
+    if (deletable(f)) {
+      items.push(
+        { separator: true },
+        { label: t("appdata.delete"), onClick: () => setDel(f) },
+      );
+    }
+    return items;
   };
 
-  const zoneBlock = (prof: Profile, z: Zone) => {
-    const key = `${prof.path}|${z.key}`;
-    const isOpen = open.has(key);
-    const rows = collapseOwned(zoneRows(folders, z.root)).rows;
-    const bytes = rows.reduce((s, r) => s + r.size_bytes, 0);
-    return (
-      <div key={key}>
-        <div className="og-head" onClick={() => toggle(key)}>
-          <span style={{ width: 14 }}>{isOpen ? "▾" : "▸"}</span>
-          <span>{z.label}</span>
-          <span className="muted">
-            {rows.length} {t("table.folders").toLowerCase()}
-          </span>
-          <span className="spacer" />
-          <span className="num">{fmtBytes(bytes)}</span>
-        </div>
-        {isOpen && (
-          <div className="og-rows">
-            <div className="ad-row ad-head">
-              <span className="ad-name">{t("table.name")}</span>
-              <span className="ad-owner">{t("table.ownerApp")}</span>
-              <span className="ad-created">{t("table.created")}</span>
-              <span className="ad-size num">{t("table.size")}</span>
-              <span className="ad-link" />
-            </div>
-            {rows.map((f) => {
-              const app = appFor(f);
-              const leftover = !f.owner_app;
-              return (
-                <div
-                  className={
-                    "ad-row" +
-                    (leftover ? " is-leftover" : "") +
-                    (f.is_new ? " is-new" : "")
-                  }
-                  key={f.path}
-                  onDoubleClick={() => setDetail(f)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setCtx({
-                      x: e.clientX,
-                      y: e.clientY,
-                      items: rowMenu(f),
-                    });
-                  }}
-                >
-                  <span className="ad-name fname">
-                    <b>{f.name}</b>
-                    {f.is_new && <span className="badge-new">{t("badge.new")}</span>}
-                    <span className="ftip">
-                      <b>{f.name}</b>{" "}
-                      <span className="muted">{f.path}</span>
-                    </span>
-                  </span>
-                  <span className="ad-owner" title={app?.install_location ?? ""}>
-                    {f.owner_app ?? (
-                      <span className="lo-tag">{t("appdata.leftover")}</span>
-                    )}
-                  </span>
-                  <span className="ad-created muted">
-                    {f.created_at ? fmtDate(f.created_at) : "-"}
-                  </span>
-                  <span className="ad-size num">{fmtBytes(f.size_bytes)}</span>
-                  <span className="ad-link">
-                    {f.is_link && (
-                      <span className="link-badge" title={t("appdata.linked")}>
-                        ⇢
-                      </span>
-                    )}
-                  </span>
-                </div>
-              );
-            })}
-            {rows.length === 0 && (
-              <div className="muted" style={{ padding: "4px 8px" }}>
-                {t("appdata.empty")}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    );
+  const doDelete = async (f: FolderEntry) => {
+    const l: Leftover = {
+      path: f.path,
+      kind: "folder",
+      zone: "appdata",
+      source: "user",
+      size_bytes: f.size_bytes,
+      file_count: f.file_count,
+      strong: true,
+      saves: false,
+      is_link: !!f.is_link,
+      link_target: null,
+    };
+    const pseudo: InstalledApp = {
+      name: f.owner_app || f.name,
+      publisher: null,
+      version: null,
+      install_location: null,
+      uninstall_command: null,
+      estimated_size_bytes: null,
+      registry_key: null,
+      install_date: null,
+      kind: "leftover",
+    };
+    const r = await cleanupLeftovers(pseudo, [l], [], null);
+    setDel(null);
+    setDelMsg(r.errors.length ? r.errors.join("\n") : t("appdata.deleted", { name: f.name }));
+    reload();
   };
+
+  const zoneBytes = (z: Zone) =>
+    zoneRows(folders, z.root)
+      .filter((f) => !f.is_container && norm(f.parent_path) === norm(z.root))
+      .reduce((s, f) => s + f.size_bytes, 0);
 
   return (
     <>
@@ -281,11 +242,7 @@ export function AppDataPage() {
               {t("scan.cancel")}
             </button>
           ) : (
-            <button
-              className="btn primary"
-              onClick={run}
-              disabled={roots.length === 0}
-            >
+            <button className="btn primary" onClick={run} disabled={roots.length === 0}>
               {t("appdata.scan")}
             </button>
           )}
@@ -304,52 +261,62 @@ export function AppDataPage() {
           </div>
         </div>
       )}
+      {delMsg && <div className="banner" style={{ whiteSpace: "pre-wrap" }}>{delMsg}</div>}
 
-      <div className="panel" style={{ flex: 1, minHeight: 0 }}>
-        <div style={{ flex: 1, overflow: "auto", minHeight: 0, padding: "4px 0" }}>
-          {profiles.map((prof) => {
-            const pkey = `prof|${prof.path}`;
-            // Primary profile shows its zones directly; other profiles
-            // sit collapsed at the bottom under their username.
-            if (prof.primary) {
-              return (
-                <div key={pkey}>
-                  <div className="prof-title">{t("appdata.primary")}</div>
-                  {prof.zones.map((z) => zoneBlock(prof, z))}
-                </div>
-              );
-            }
-            const isOpen = open.has(pkey);
-            return (
-              <div key={pkey}>
-                <div className="og-head" onClick={() => toggle(pkey)}>
-                  <span style={{ width: 14 }}>{isOpen ? "▾" : "▸"}</span>
-                  <span className="muted">{prof.name}</span>
-                  <span className="muted">{prof.path}</span>
-                </div>
-                {isOpen && prof.zones.map((z) => zoneBlock(prof, z))}
-              </div>
-            );
-          })}
-          {profiles.length === 0 && (
-            <div className="empty-state">{t("appdata.empty")}</div>
-          )}
+      <TableShell
+        tableId="appdata_zone"
+        tabs={zones.map((z) => ({
+          id: z.id,
+          label: z.label,
+          countText: fmtBytes(zoneBytes(z)),
+        }))}
+        activeTab={active?.id ?? ""}
+        onTabChange={setTab}
+        style={{ flex: 1 }}
+        columns={cols}
+        rows={tree.rows}
+        treeParent={tree.parentOf}
+        rowKey={(r) => r.path}
+        tooltips={settings.tooltips}
+        contextMenu={(r) => rowMenu(r)}
+        onRowDblClick={setDetail}
+        rowClassName={(r) =>
+          r.is_new ? "is-new" : !r.owner_app && !r.is_container ? "is-leftover" : undefined
+        }
+        emptyText={t("appdata.empty")}
+        info={t("appdata.hint")}
+      />
+
+      {del && (
+        <div className="modal-backdrop" onClick={() => setDel(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">{t("appdata.delete")}</div>
+            <div className="modal-body">
+              <p>{t("appdata.deleteConfirm", { name: del.name, size: fmtBytes(del.size_bytes) })}</p>
+              <p className="muted small">{del.path}</p>
+              <p className="muted small">{t("uninst.safety")}</p>
+            </div>
+            <div className="modal-foot">
+              <button className="btn danger" onClick={() => void doDelete(del)}>
+                {t("appdata.delete")}
+              </button>
+              <span className="spacer" />
+              <button className="btn" onClick={() => setDel(null)}>
+                {t("common.cancel")}
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
 
-      <ContextMenu state={ctx} onClose={() => setCtx(null)} />
       <DetailsModal
         entry={detail}
         related={detail ? relatedFor(detail) : undefined}
         onClose={() => setDetail(null)}
-        onChanged={() => getLastReport().then(setReport)}
+        onChanged={reload}
       />
       <FolderBrowser root={browse} onClose={() => setBrowse(null)} />
-      <UninstallDialog
-        app={uninst}
-        onClose={() => setUninst(null)}
-        onDone={() => getLastReport().then(setReport)}
-      />
+      <UninstallDialog app={uninst} onClose={() => setUninst(null)} onDone={reload} />
     </>
   );
 }

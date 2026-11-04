@@ -294,8 +294,27 @@ struct Probe {
 /// Probes a generic directory: returns its direct subdirs plus loose-file
 /// stats when it qualifies as a *container* (unknown type, no app markers,
 /// 1..=MAX_CONTAINER_SUBDIRS subdirs). `None` = treat as a leaf entry.
+/// Well-known zone folders that must ALWAYS be itemized in a drive scan,
+/// no matter how many children they have or how they classify - so one
+/// `C:\` scan also fills the AppData / Documents / Program Files views.
+pub(crate) fn is_zone_container(lower: &str) -> bool {
+    let p = lower.trim_end_matches('\\');
+    let segs: Vec<&str> = p.split('\\').filter(|s| !s.is_empty()).collect();
+    match segs.as_slice() {
+        [_, "users"] => true,
+        [_, "users", _] => true,
+        [_, "users", _, "appdata"] => true,
+        [_, "users", _, "appdata", "local" | "roaming" | "locallow"] => true,
+        [_, "users", _, "documents" | "saved games" | "downloads"] => true,
+        [_, "users", _, "documents", "my games"] => true,
+        [_, "programdata" | "program files" | "program files (x86)"] => true,
+        _ => false,
+    }
+}
+
 fn probe_container(path: &Path, c: &Classification) -> Option<Probe> {
-    if c.detected_type != "unknown" {
+    let zone = is_zone_container(&path.to_string_lossy().to_lowercase());
+    if c.detected_type != "unknown" && !zone {
         return None;
     }
     let rd = fs::read_dir(path).ok()?;
@@ -316,7 +335,7 @@ fn probe_container(path: &Path, c: &Classification) -> Option<Probe> {
         }
         if ft.is_dir() {
             probe.subdirs.push(e.path());
-            if probe.subdirs.len() > MAX_CONTAINER_SUBDIRS {
+            if probe.subdirs.len() > MAX_CONTAINER_SUBDIRS && !zone {
                 return None;
             }
         } else if ft.is_file() {
@@ -334,7 +353,7 @@ fn probe_container(path: &Path, c: &Classification) -> Option<Probe> {
             }
         }
     }
-    if probe.subdirs.is_empty() || has_app_marker(&names) {
+    if probe.subdirs.is_empty() || (has_app_marker(&names) && !zone) {
         return None;
     }
     Some(probe)
@@ -600,7 +619,7 @@ fn process_dir(path: &Path, depth: u8, ctx: &mut ScanCtx) -> Option<WalkStats> {
     }
 
     if priv_mode.is_none()
-        && depth < expand_budget(path)
+        && (depth < expand_budget(path) || is_zone_container(&lower))
         && ctx.folders.lock().unwrap().len() < MAX_FOLDER_ENTRIES
     {
         if let Some(probe) = probe_container(path, &c) {
@@ -1680,6 +1699,20 @@ pub fn verify_report(report: &mut ScanReport) {
     for f in &mut report.files {
         f.exists = Path::new(&f.path).exists();
         f.last_verified_at = now;
+    }
+}
+
+#[cfg(test)]
+mod zone_tests {
+    #[test]
+    fn zones() {
+        use super::is_zone_container as z;
+        assert!(z(r"c:\users\color\appdata\local"));
+        assert!(z(r"c:\users\color"));
+        assert!(z(r"c:\program files (x86)"));
+        assert!(z(r"c:\users\color\documents\my games"));
+        assert!(!z(r"c:\users\color\appdata\local\discord"));
+        assert!(!z(r"c:\windows"));
     }
 }
 

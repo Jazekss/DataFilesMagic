@@ -1417,3 +1417,4 @@ a { color: var(--accent); }
 /* bigger tree toggles */
 .dtree-tw { width: 20px !important; font-size: 15px; line-height: 1; color: var(--accent); border-radius: 3px; }
 .dtree-tw:hover { background: rgba(127,127,127,.18); }
+.dtable tbody tr.is-leftover td { background: rgba(255, 208, 90, 0.045); }

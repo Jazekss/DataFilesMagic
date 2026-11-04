@@ -43,6 +43,12 @@ const ICONS: Record<PageId, JSX.Element> = {
       <path d="M3 5h4l1.2 1.2H15V12" />
     </svg>
   ),
+  uninstall: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor">
+      <path d="M2 4h12M6 4V2h4v2M3.5 4l.8 10h7.4l.8-10" />
+      <path d="M6.5 7v4.5M9.5 7v4.5" />
+    </svg>
+  ),
   unknown: (
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor">
       <circle cx="8" cy="8" r="6" />
@@ -68,6 +74,7 @@ const ITEMS: { id: PageId; key: string }[] = [
   { id: "dashboard", key: "nav.dashboard" },
   { id: "scan", key: "nav.scan" },
   { id: "apps", key: "nav.apps" },
+  { id: "uninstall", key: "nav.uninstall" },
   { id: "appdata", key: "nav.appdata" },
   { id: "largefiles", key: "nav.largeFiles" },
   { id: "dirtree", key: "nav.dirtree" },

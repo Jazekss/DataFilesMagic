@@ -17,6 +17,7 @@ import { TopStrip } from "./components/TopStrip";
 import { Sidebar } from "./components/Sidebar";
 import { Dashboard } from "./pages/Dashboard";
 import { Scan } from "./pages/Scan";
+import { UninstallPage } from "./pages/UninstallPage";
 import { AppsGames } from "./pages/AppsGames";
 import { AppDataPage } from "./pages/AppDataPage";
 import { LargeFiles } from "./pages/LargeFiles";
@@ -89,6 +90,7 @@ const PAGE_IDS: PageId[] = [
   "dashboard",
   "scan",
   "apps",
+  "uninstall",
   "appdata",
   "largefiles",
   "dirtree",
@@ -265,6 +267,7 @@ function Shell() {
             {page === "dashboard" && <Dashboard navigate={setPage} />}
             {page === "scan" && <Scan />}
             {page === "apps" && <AppsGames />}
+            {page === "uninstall" && <UninstallPage />}
             {page === "appdata" && <AppDataPage />}
             {page === "largefiles" && <LargeFiles />}
             {page === "dirtree" && <DirTree />}
