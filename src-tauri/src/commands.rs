@@ -666,12 +666,22 @@ pub fn load_custom_language(
     state: State<AppState>,
     id: String,
 ) -> Option<std::collections::HashMap<String, String>> {
-    if id.is_empty() || id.contains(['/', '\\', '.']) {
+    // Dots are fine ("my.lang", "cheburek."); only path tricks are not.
+    if id.trim_matches('.').is_empty() || id.contains(['/', '\\', ':']) || id.contains("..") {
+        dlog!("WARN", "lang", "rejected language id {:?}", id);
         return None;
     }
     let p = langs_dir(&state).join(format!("{}.json", id));
     let s = std::fs::read_to_string(&p).ok()?;
-    let v: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&s).ok()?;
+    // Notepad may save with a BOM; serde_json rejects it.
+    let s = s.trim_start_matches('\u{feff}');
+    let v: serde_json::Map<String, serde_json::Value> = match serde_json::from_str(s) {
+        Ok(v) => v,
+        Err(e) => {
+            dlog!("WARN", "lang", "{} is not valid JSON: {}", p.display(), e);
+            return None;
+        }
+    };
     Some(
         v.into_iter()
             .filter(|(k, _)| !k.starts_with('_'))
@@ -686,10 +696,12 @@ pub fn load_custom_language(
 pub fn open_langs_folder(state: State<AppState>) -> Result<(), String> {
     let dir = langs_dir(&state);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // The template always matches this version's English texts (an old
+    // template lacks every key added since).
     let tpl = dir.join("en.template.json");
-    if !tpl.exists() {
-        std::fs::write(&tpl, include_str!("../../src/locales/en.json"))
-            .map_err(|e| e.to_string())?;
+    let cur = include_str!("../../src/locales/en.json");
+    if std::fs::read_to_string(&tpl).map(|x| x != cur).unwrap_or(true) {
+        std::fs::write(&tpl, cur).map_err(|e| e.to_string())?;
     }
     open_path(dir.to_string_lossy().to_string())
 }
@@ -733,6 +745,12 @@ fn gather_apps(db: &db::Db) -> Vec<crate::types::InstalledApp> {
                                 .map(|s| s.to_string())
                         })
                     });
+                // A library folder registered as a "game" ("C:\Games")
+                // must not lend its generic name to every folder called
+                // "Games" and everything below it.
+                if name.as_deref().is_some_and(crate::discover::is_generic_name) {
+                    continue;
+                }
                 if let (Some(name), Some(_)) = (name, &loc) {
                     apps.push(crate::types::InstalledApp {
                         name,
@@ -1660,4 +1678,63 @@ pub async fn online_identify(
     tauri::async_runtime::spawn_blocking(move || crate::discover::lookup(&db, &names))
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Sizes of program/game folders for Apps & Games (registry sizes are
+/// often missing). Results are cached for 7 days; folders are measured in
+/// parallel without following links. Drive roots and private folders are
+/// never measured.
+#[tauri::command]
+pub async fn folder_sizes(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Result<std::collections::HashMap<String, u64>, String> {
+    let db = state.db.clone();
+    let private = private_map(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        const WEEK: i64 = 7 * 86_400;
+        let now = chrono::Utc::now().timestamp();
+        let mut out = std::collections::HashMap::new();
+        let mut todo: Vec<String> = Vec::new();
+        for p in paths {
+            let key = p.trim_end_matches(['\\', '/']).to_lowercase();
+            if key.len() <= 3 || private.keys().any(|k| key == *k || key.starts_with(&format!("{}\\", k))) {
+                continue;
+            }
+            let cached = db.get_setting(&format!("sz:{}", key)).and_then(|v| {
+                let (b, t) = v.split_once(',')?;
+                Some((b.parse::<u64>().ok()?, t.parse::<i64>().ok()?))
+            });
+            match cached {
+                Some((b, t)) if now - t < WEEK => {
+                    out.insert(p, b);
+                }
+                _ => todo.push(p),
+            }
+        }
+        let todo = std::sync::Mutex::new(todo);
+        let done = std::sync::Mutex::new(Vec::<(String, u64)>::new());
+        std::thread::scope(|s| {
+            for _ in 0..6 {
+                s.spawn(|| loop {
+                    let Some(p) = todo.lock().unwrap().pop() else { break };
+                    let path = std::path::Path::new(&p);
+                    if !path.is_dir() {
+                        continue;
+                    }
+                    let (_, bytes, _) = crate::mover::tree_stats(path);
+                    done.lock().unwrap().push((p, bytes));
+                });
+            }
+        });
+        for (p, b) in done.into_inner().unwrap() {
+            let key = p.trim_end_matches(['\\', '/']).to_lowercase();
+            db.set_setting(&format!("sz:{}", key), &format!("{},{}", b, now));
+            out.insert(p, b);
+        }
+        dlog!("INFO", "sizes", "folder_sizes -> {} values", out.len());
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

@@ -59,6 +59,10 @@ pub fn run() {
                 .unwrap_or_else(|_| db::Db::open_in_memory().expect("in-memory db"));
             let log_on = !matches!(db.get_setting("devLog").as_deref(), Some("0") | Some("false"));
             devlog::init(&dir, log_on);
+            // "Always run as administrator": hand over to an elevated copy.
+            if admin::auto_elevate(&db) {
+                std::process::exit(0);
+            }
             app.manage(AppState::new(db, dir));
 
             // The treemap pop-out is created hidden at startup (from
@@ -145,6 +149,7 @@ pub fn run() {
             commands::dev_log_info,
             commands::set_dev_log,
             commands::open_log_folder,
+            commands::folder_sizes,
             admin::is_admin,
             admin::restart_as_admin,
             admin::open_registry_key,

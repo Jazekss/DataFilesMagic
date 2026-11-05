@@ -22,6 +22,7 @@ import {
   startScan,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { useBulk } from "../lib/bulk";
 import { useSettings } from "../lib/settings";
 import type { CtxItem } from "../components/ContextMenu";
 import { TableShell } from "../components/TableShell";
@@ -230,6 +231,8 @@ export function AppDataPage() {
       .filter((f) => !f.is_container && norm(f.parent_path) === norm(z.root))
       .reduce((s, f) => s + f.size_bytes, 0);
 
+  const adBulk = useBulk<FolderEntry>(t, (r) => rowMenu(r), { ignore: true, onChanged: reload });
+
   return (
     <>
       <div className="page-head">
@@ -279,7 +282,9 @@ export function AppDataPage() {
         treeParent={tree.parentOf}
         rowKey={(r) => r.path}
         tooltips={settings.tooltips}
-        contextMenu={(r) => rowMenu(r)}
+        selection={adBulk.selection}
+        onSelectionChange={adBulk.onSelectionChange}
+        contextMenu={adBulk.contextMenu}
         onRowDblClick={setDetail}
         rowClassName={(r) =>
           r.is_new ? "is-new" : !r.owner_app && !r.is_container ? "is-leftover" : undefined

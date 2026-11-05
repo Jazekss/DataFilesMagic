@@ -21,6 +21,16 @@ const MESSAGES: Record<Lang, Record<string, string>> = {
  * "file:<id>" whose messages arrive via `extra`. Missing keys always
  * fall back to English so incomplete packs still render sensibly.
  */
+// Each missing key is reported once (a full page re-render would log it
+// hundreds of times).
+const warned = new Set<string>();
+function warnMissing(key: string, lang: string) {
+  const k = lang + "|" + key;
+  if (warned.has(k)) return;
+  warned.add(k);
+  console.warn(`[i18n] missing key "${key}" for ${lang}`);
+}
+
 export function translate(
   lang: string,
   key: string,
@@ -31,13 +41,13 @@ export function translate(
   if (lang.startsWith("file:")) {
     s = extra?.[key];
     if (s === undefined) {
-      console.warn(`[i18n] missing key "${key}" for ${lang}`);
+      warnMissing(key, lang);
       s = MESSAGES.en[key];
     }
   } else {
     s = MESSAGES[lang as Lang]?.[key];
     if (s === undefined) {
-      if (lang !== "en") console.warn(`[i18n] missing key "${key}" for ${lang}`);
+      if (lang !== "en") warnMissing(key, lang);
       s = MESSAGES.en[key];
     }
   }

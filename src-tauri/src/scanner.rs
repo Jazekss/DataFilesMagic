@@ -1411,7 +1411,8 @@ pub(crate) fn system_kind(lower: &str) -> Option<bool> {
     let segs: Vec<&str> = p.split('\\').filter(|s| !s.is_empty()).collect();
     match segs.as_slice() {
         [_, "windows" | "$recycle.bin" | "system volume information" | "recovery"
-            | "perflogs" | "$windows.~bt" | "$windows.~ws" | "$winreagent"
+            | "perflogs" | "$windows.~bt" | "$windows.~ws" | "$winreagent" | "$sysreset"
+            | "$getcurrent" | "$extend" | "$windows.~q" | "$av_asw"
             | "windows.old" | "msocache" | "onedrivetemp" | "config.msi" | "efi" | "boot"] => Some(true),
         [_, "program files" | "program files (x86)", "common files", "system" | "microsoft shared" | "services" | "speechengines"] => Some(true),
         [_, "programdata", "microsoft" | "package cache" | "packages"
@@ -1699,14 +1700,17 @@ pub struct TreeNode {
 }
 
 const TREE_MAX_DEPTH: usize = 12;
-const TREE_MAX_NODES: usize = 8000;
-const TREE_CHILD_CAP: usize = 48;
+const TREE_MAX_NODES: usize = 60_000;
+/// Hard cap while walking (memory guard); the result is then pruned to
+/// TREE_MAX_NODES keeping the biggest blocks, wherever they are.
+const TREE_WALK_NODES: usize = 1_500_000;
+const TREE_CHILD_CAP: usize = 120;
 /// Files smaller than this never become individual treemap blocks - they
 /// are just counted into the parent dir's total.
 const TREE_MIN_FILE: u64 = 64 * 1024;
 
 /// One recursive pass over `root` building a `TreeNode` hierarchy.
-/// Caps: depth 12, ~8000 nodes total, 48 children per dir (the tail is
+/// Caps: depth 12, ~60000 nodes total, 120 children per dir (the tail is
 /// merged into a "…" node so the total stays exact). When the node
 /// budget runs out the remaining subtree is still measured - just not
 /// itemized. Top-level children are walked in parallel waves of 8 (a
@@ -1717,7 +1721,7 @@ pub fn measure_tree(
     private: &HashMap<String, String>,
     on_dir: &(dyn Fn(&Path) + Sync),
 ) -> TreeNode {
-    let budget = AtomicUsize::new(TREE_MAX_NODES);
+    let budget = AtomicUsize::new(TREE_WALK_NODES);
     let tick = AtomicU64::new(0);
     let mut node = TreeNode {
         name: root
@@ -1778,7 +1782,62 @@ pub fn measure_tree(
         i += WORKERS;
     }
     cap_children(&mut node);
+    prune_to_biggest(&mut node, TREE_MAX_NODES);
     node
+}
+
+/// Keeps about `max` nodes: the biggest ones anywhere in the tree (a
+/// child is never bigger than its parent, so the kept set stays
+/// connected). A depth-first budget gave everything to the folders
+/// walked first (`.cargo`, `.codeium`...) and left big ones like AppData
+/// as empty blocks. Removed children become one "…" block so the
+/// parent's area stays exact.
+fn prune_to_biggest(root: &mut TreeNode, max: usize) {
+    fn collect(n: &TreeNode, out: &mut Vec<u64>) {
+        for c in &n.children {
+            out.push(c.size_bytes);
+            collect(c, out);
+        }
+    }
+    let mut sizes = Vec::new();
+    collect(root, &mut sizes);
+    if sizes.len() <= max {
+        return;
+    }
+    let idx = sizes.len() - max;
+    let (_, nth, _) = sizes.select_nth_unstable(idx);
+    let nth = *nth;
+    // Many equal sizes at the cut (lots of tiny files) would keep far
+    // more than `max` - cut just above them instead.
+    let at_or_above = sizes.iter().filter(|&&x| x >= nth).count();
+    let threshold = if at_or_above > max + max / 5 { nth + 1 } else { nth.max(1) };
+    fn prune(n: &mut TreeNode, th: u64) {
+        let before = n.children.len();
+        let mut dropped = 0u64;
+        let mut kept = Vec::with_capacity(before);
+        for c in n.children.drain(..) {
+            if c.size_bytes >= th {
+                kept.push(c);
+            } else {
+                dropped += c.size_bytes;
+            }
+        }
+        let removed = before - kept.len();
+        n.children = kept;
+        for c in &mut n.children {
+            prune(c, th);
+        }
+        if removed > 0 && !n.children.is_empty() && dropped > 0 {
+            n.children.push(TreeNode {
+                name: format!("… +{}", removed),
+                path: String::new(),
+                is_dir: false,
+                size_bytes: dropped,
+                children: Vec::new(),
+            });
+        }
+    }
+    prune(root, threshold);
 }
 
 fn push_file_node(
@@ -1993,6 +2052,26 @@ mod zone_tests {
 mod tests {
     use super::*;
     use std::fs::{create_dir_all, write};
+
+    fn tn(name: &str, size: u64, children: Vec<TreeNode>) -> TreeNode {
+        TreeNode { name: name.into(), path: name.into(), is_dir: !children.is_empty(), size_bytes: size, children }
+    }
+
+    #[test]
+    fn prune_keeps_biggest_blocks_anywhere() {
+        // ".cargo" has many small items, "AppData" few big ones: the big
+        // ones must survive, the small ones fold into a "…" block.
+        let cargo = tn(".cargo", 100, (0..50).map(|i| tn(&format!("c{i}"), 2, vec![])).collect());
+        let appdata = tn("AppData", 1000, vec![tn("Local", 600, vec![]), tn("Roaming", 400, vec![])]);
+        let mut root = tn("color", 1100, vec![cargo, appdata]);
+        prune_to_biggest(&mut root, 6);
+        let app = root.children.iter().find(|c| c.name == "AppData").unwrap();
+        assert_eq!(app.children.len(), 2);
+        let cargo = root.children.iter().find(|c| c.name == ".cargo").unwrap();
+        assert!(cargo.children.len() <= 1);
+        let sum: u64 = cargo.children.iter().map(|c| c.size_bytes).sum();
+        assert!(cargo.children.is_empty() || sum == 100);
+    }
 
     fn build_fixture() -> tempfile::TempDir {
         // %TEMP% itself lives under AppData\Local - the AppData zone

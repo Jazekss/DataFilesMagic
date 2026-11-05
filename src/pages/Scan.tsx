@@ -10,6 +10,7 @@ import {
   getLastReport,
   getScanTargets,
   getSetting,
+  isInstallerArea,
   identifyFolders,
   isTauri,
   isStructuralFolder,
@@ -24,6 +25,7 @@ import {
 } from "../lib/api";
 import type { FolderIdentity } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { useBulk } from "../lib/bulk";
 import { useSettings } from "../lib/settings";
 import type { TFunction } from "../lib/types";
 import { DataTable } from "../components/DataTable";
@@ -357,6 +359,8 @@ export function Scan() {
       f.exists !== false &&
       !f.is_ignored &&
       !f.is_container &&
+      // Program Files / ProgramData / Windows: installed, never portable.
+      !isInstallerArea(f.path) &&
       !customApps.some((c) => c.path.toLowerCase() === f.path.toLowerCase()),
   );
 
@@ -388,6 +392,17 @@ export function Scan() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [findOpen]);
 
+  // Live search (name, path, owner) and the "new since last scan" filter.
+  const ql = query.trim().toLowerCase();
+  const passes = (f: FolderEntry) =>
+    (showHidden || !f.is_hidden) &&
+    (!onlyNew || f.is_new) &&
+    (!ql ||
+      f.name.toLowerCase().includes(ql) ||
+      f.path.toLowerCase().includes(ql) ||
+      (f.owner_app ?? "").toLowerCase().includes(ql) ||
+      (f.owner_vendor ?? "").toLowerCase().includes(ql));
+  const filtering = !!ql || onlyNew;
   // Scope tabs: one per scan target; custom targets get an accent tint.
   const isCustomScope = (p: string) =>
     customTargets.some((c) => c.replace(/[\\/]+$/, "") === p.replace(/[\\/]+$/, ""));
@@ -406,6 +421,7 @@ export function Scan() {
         id: tgt,
         label,
         countText: String(rows.length),
+        hitCount: filtering ? rows.filter(passes).length : undefined,
         custom: isCustomScope(tgt),
       };
     });
@@ -419,6 +435,7 @@ export function Scan() {
             id: "all",
             label: t("scope.all"),
             countText: String(report?.folders.length ?? 0),
+            hitCount: filtering ? (report?.folders ?? []).filter(passes).length : undefined,
           },
           ...targetTabs,
         ];
@@ -430,22 +447,11 @@ export function Scan() {
           f.path.toLowerCase().startsWith(scope.toLowerCase()),
         );
   const newCount = scopeRowsScoped.filter((f) => f.is_new).length;
-  // Live search (name, path, owner) and the "new since last scan" filter.
-  const ql = query.trim().toLowerCase();
   const hiddenCount = scopeRowsScoped.filter((f) => f.is_hidden).length;
   const scopeRowsAll =
     !ql && !onlyNew && showHidden
       ? scopeRowsScoped
-      : scopeRowsScoped.filter(
-          (f) =>
-            (showHidden || !f.is_hidden) &&
-            (!onlyNew || f.is_new) &&
-            (!ql ||
-              f.name.toLowerCase().includes(ql) ||
-              f.path.toLowerCase().includes(ql) ||
-              (f.owner_app ?? "").toLowerCase().includes(ql) ||
-              (f.owner_vendor ?? "").toLowerCase().includes(ql)),
-        );
+      : scopeRowsScoped.filter(passes);
   const searchBox = (
     <SearchBox value={query} onChange={setQuery} placeholder={t("scan.searchPh")} />
   );
@@ -502,9 +508,14 @@ export function Scan() {
       is_container: true,
     }),
   );
-  const scopeRows = tree.rows;
+  // While searching/filtering the hits are shown flat: their parents are
+  // filtered out, and a collapsed tree would hide them.
+  const flatMode = !!ql || onlyNew;
+  const scopeRows = flatMode ? scopeRowsAll : tree.rows;
   // Count of top-level entries (what the user sees collapsed).
-  const topCount = scopeRows.filter((r) => tree.parentOf(r) === null).length;
+  const topCount = flatMode
+    ? scopeRows.length
+    : scopeRows.filter((r) => tree.parentOf(r) === null).length;
   void showSub;
   void setShowSub;
   const subToggle = null;
@@ -663,6 +674,12 @@ export function Scan() {
         </div>
       )}
     </>
+  );
+
+  const scanBulk = useBulk(
+    t,
+    pathContextMenu(t, fCols, { info: setDetail, portable: true, browse: setBrowse, onChanged: reload }),
+    { ignore: true, onChanged: reload },
   );
 
   return (
@@ -941,14 +958,11 @@ export function Scan() {
           onTabChange={setScope}
           rows={scopeRows}
           rowKey={(r) => r.path}
-          treeParent={tree.parentOf}
+          treeParent={flatMode ? undefined : tree.parentOf}
           tooltips={settings.tooltips}
-          contextMenu={pathContextMenu(t, fCols, {
-            info: setDetail,
-            portable: true,
-            browse: setBrowse,
-            onChanged: reload,
-        })}
+          selection={scanBulk.selection}
+          onSelectionChange={scanBulk.onSelectionChange}
+          contextMenu={scanBulk.contextMenu}
           onRowDblClick={setDetail}
           rowClassName={(r) => (r.is_new ? "is-new" : undefined)}
           headCenter={searchBox}

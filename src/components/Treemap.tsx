@@ -125,16 +125,46 @@ function place(node: TreeNode, rect: Rect, depth: number, out: Placed[], top?: T
   }
 }
 
-/** Hue from the top-level block (a folder and its contents read as one
-    group); deeper levels and files get darker. */
-function blockColor(d: TreeNode, depth: number, top: TreeNode): string {
-  let hsh = 0;
-  for (let i = 0; i < top.path.length; i++) {
-    hsh = (hsh * 31 + top.path.charCodeAt(i)) | 0;
+/** Fixed colours for common file kinds (WizTree-like: colour = file type). */
+const KIND_HUE: [RegExp, number, number][] = [
+  [/^(exe|dll|sys|msi|ocx|drv|cpl|mui)$/, 28, 70], // programs: orange
+  [/^(mp4|mkv|avi|mov|wmv|webm|m4v|ts|flv|mpg|mpeg|vob|m2ts)$/, 280, 55], // video: purple
+  [/^(mp3|flac|wav|m4a|aac|ogg|opus|wma)$/, 320, 55], // audio: pink
+  [/^(jpg|jpeg|png|gif|webp|heic|raw|cr2|cr3|nef|arw|dng|tif|tiff|psd|bmp)$/, 140, 50], // images: green
+  [/^(zip|rar|7z|tar|gz|bz2|xz|zst|cab|iso|img|wim|esd)$/, 50, 70], // archives / images: yellow
+  [/^(pak|vpk|pck|bundle|assets|ucas|utoc|arc|big|dat|bin|forge|bdt)$/, 200, 60], // game data: blue
+  [/^(db|sqlite|ldb|mdb|ibd|edb|log|etl|evtx)$/, 0, 55], // databases / logs: red
+  [/^(vhd|vhdx|vmdk|vdi|qcow2|avhdx)$/, 180, 55], // virtual disks: cyan
+  [/^(pdf|doc|docx|xls|xlsx|ppt|pptx|txt|epub)$/, 220, 45], // documents: indigo
+];
+
+function fileColor(name: string, depth: number): string {
+  const i = name.lastIndexOf(".");
+  const ext = i > 0 ? name.slice(i + 1).toLowerCase() : "";
+  let hue = -1;
+  let sat = 0;
+  for (const [re, h, sa] of KIND_HUE) {
+    if (re.test(ext)) {
+      hue = h;
+      sat = sa;
+      break;
+    }
   }
-  const hue = ((hsh % 360) + 360) % 360;
-  const light = Math.max(12, 36 - depth * 3.5 - (d.is_dir ? 0 : 7));
-  return `hsl(${hue} ${d.is_dir ? 48 : 32}% ${light}%)`;
+  if (hue < 0 && ext) {
+    // Other extensions still get a stable colour of their own.
+    let hsh = 0;
+    for (let k = 0; k < ext.length; k++) hsh = (hsh * 31 + ext.charCodeAt(k)) | 0;
+    hue = ((hsh % 360) + 360) % 360;
+    sat = 35;
+  }
+  if (hue < 0) return `hsl(0 0% ${Math.max(18, 30 - depth)}%)`; // no extension: grey
+  return `hsl(${hue} ${sat}% ${Math.max(26, 44 - depth * 1.5)}%)`;
+}
+
+/** Folders are dark grey frames (deeper = darker); files carry the colour. */
+function blockColor(d: TreeNode, depth: number): string {
+  if (!d.is_dir) return fileColor(d.name, depth);
+  return `hsl(220 8% ${Math.max(9, 22 - depth * 2)}%)`;
 }
 
 export interface TreemapProps {
@@ -192,7 +222,7 @@ export function Treemap({ node, loading, onPick, selected }: TreemapProps) {
       {!loading && (!node || node.children.length === 0) && (
         <div className="empty-state">{t("browse.empty")}</div>
       )}
-      {placed.map(({ r, d, depth, head, top }) => {
+      {placed.map(({ r, d, depth, head }) => {
         // Leaf blocks (files, small folders) get a label when it fits.
         const leafLabel = !head && r.w > 60 && r.h > 22;
         const isSel =
@@ -211,7 +241,7 @@ export function Treemap({ node, loading, onPick, selected }: TreemapProps) {
               top: r.y,
               width: r.w,
               height: r.h,
-              background: blockColor(d, depth, top),
+              background: blockColor(d, depth),
               zIndex: depth,
             }}
             onClick={(e) => {

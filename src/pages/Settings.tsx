@@ -56,6 +56,10 @@ export function Settings() {
   const [moveTarget, setMoveTarget] = useState("");
   const [moved, setMoved] = useState<MovedItem[]>([]);
   const [movedView, setMovedView] = useState<string | null>(null);
+  const [alwaysAdmin, setAlwaysAdmin] = useState(false);
+  useEffect(() => {
+    getSetting("alwaysAdmin").then((v) => setAlwaysAdmin(v === "1"));
+  }, []);
   const [community, setCommunity] = useState<CommunityInfo | null>(null);
   const [syncMsg, setSyncMsg] = useState("");
   const reloadMoved = () => {
@@ -179,6 +183,19 @@ export function Settings() {
                       {t("settings.langContrib")}
                     </button>
                   </span>
+                </div>
+              )}
+              {isTauri && (
+                <div className="row" title={t("admin.alwaysHint")}>
+                  <span className="lbl">{t("admin.always")}</span>
+                  <input
+                    type="checkbox"
+                    checked={alwaysAdmin}
+                    onChange={(e) => {
+                      setAlwaysAdmin(e.target.checked);
+                      void setSetting("alwaysAdmin", e.target.checked ? "1" : "0");
+                    }}
+                  />
                 </div>
               )}
               <div className="row">
@@ -356,6 +373,10 @@ export function Settings() {
                     : ""}
                 </span>
               </div>
+              {/* Reserved line: a status/error text never pushes the buttons. */}
+              <div className={"sync-msg" + (syncMsg.startsWith(t("lookup.syncFailed")) ? " is-err" : "")} title={syncMsg}>
+                {syncMsg || " "}
+              </div>
               <div className="row">
                 <button
                   className="btn"
@@ -378,7 +399,6 @@ export function Settings() {
                 >
                   {t("lookup.contribute")}
                 </button>
-                {syncMsg && <span className="muted">{syncMsg}</span>}
               </div>
             </div>
           </div>

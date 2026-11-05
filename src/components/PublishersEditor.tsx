@@ -127,7 +127,7 @@ export function PublishersCard() {
                 key={r.name}
                 className={"pub-item is-" + r.origin}
                 title={t("pubs.clickToEdit")}
-                onDoubleClick={() => setEditor(r.name)}
+                onClick={() => setEditor(r.name)}
               >
                 <b>{r.name}</b> <span className="muted">= {r.aliases.join(", ")}</span>
               </div>
@@ -161,7 +161,7 @@ export function PublishersCard() {
 }
 
 /**
- * Full-list editor: double-click a row to edit it, "Add row" appends an
+ * Full-list editor: click a row to edit it, "Add row" appends an
  * editable row at the bottom. Built-in names are fixed (aliases editable).
  */
 function PubListEditor({
@@ -262,7 +262,7 @@ function PubListEditor({
               <div
                 key={i}
                 className={"pub-edit-row is-" + r.origin + (i === edit ? " editing" : "")}
-                onDoubleClick={() => i !== edit && startEdit(i)}
+                onClick={() => i !== edit && startEdit(i)}
               >
                 {i === edit ? (
                   <>

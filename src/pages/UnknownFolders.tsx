@@ -6,6 +6,7 @@ import {
   onlineIdentify,
   removeFolderOverride,
   setFolderOverride,
+  setIgnored,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
@@ -41,6 +42,7 @@ export function UnknownFolders() {
   const [detail, setDetail] = useState<FolderEntry | null>(null);
   const [hits, setHits] = useState<Record<string, OnlineHit>>({});
   const [looking, setLooking] = useState(false);
+  const [sel, setSel] = useState<Set<string>>(new Set());
 
   const load = useCallback(() => {
     getLastReport().then(setReport);
@@ -196,14 +198,46 @@ export function UnknownFolders() {
         tableId={`unknown_${tab}`}
         tabs={tabs}
         activeTab={tab}
-        onTabChange={(id) => setTab(id as Tab)}
+        onTabChange={(id) => {
+          setTab(id as Tab);
+          setSel(new Set());
+        }}
         style={{ flex: 1 }}
         columns={cols}
         rows={tree.rows}
         treeParent={tree.parentOf}
         rowKey={(r) => r.path}
         tooltips={settings.tooltips}
+        selection={sel}
+        onSelectionChange={setSel}
         contextMenu={(row, col) => {
+          // Several rows selected (Ctrl/Shift+click): bulk actions only.
+          if (sel.size > 1 && sel.has(row.path)) {
+            const paths = [...sel];
+            const bulk = (fn: (p: string) => Promise<unknown>) => () =>
+              void Promise.all(paths.map(fn)).then(() => {
+                setSel(new Set());
+                setNotice(t("unknown.bulkDone", { n: paths.length }));
+                load();
+              });
+            return [
+              { label: t("unknown.bulkTitle", { n: paths.length }), disabled: true, onClick: () => {} },
+              { separator: true },
+              {
+                label: t("unknown.markPersonal"),
+                onClick: bulk((p) => setFolderOverride(p, t("unknown.personalOwner"), "personal", "")),
+              },
+              { label: t("unknown.bulkApp"), onClick: bulk((p) => setFolderOverride(p, "", "app", "")) },
+              { label: t("unknown.bulkGame"), onClick: bulk((p) => setFolderOverride(p, "", "game", "")) },
+              { label: t("unknown.bulkSave"), onClick: bulk((p) => setFolderOverride(p, "", "save", "")) },
+              { label: t("unknown.bulkCache"), onClick: bulk((p) => setFolderOverride(p, "", "cache", "")) },
+              { separator: true },
+              { label: t("ctx.markIgnored"), onClick: bulk((p) => setIgnored(p, true)) },
+              { label: t("unknown.bulkReset"), onClick: bulk((p) => removeFolderOverride(p)) },
+              { separator: true },
+              { label: t("unknown.bulkClear"), onClick: () => setSel(new Set()) },
+            ];
+          }
           const items = [...(baseMenu(row, col) ?? [])];
           if (!row.is_container) {
             const marked = row.detected_type === "user_data";

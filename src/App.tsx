@@ -104,6 +104,7 @@ function Shell() {
   const { t } = useI18n();
   const { settings } = useSettings();
   const [page, setPage] = useState<PageId>("dashboard");
+  const [pageRestored, setPageRestored] = useState(false);
   const [drives, setDrives] = useState<DriveInfo[]>([]);
   const [platform, setPlatform] = useState<PlatformInfo | null>(null);
   // First-run splash shows once; the flag lives in settings storage.
@@ -126,16 +127,20 @@ function Shell() {
     // Community folder rules: daily download when online lookup is on.
     syncCommunityRules().catch(() => {});
     // Restore the last page visited.
-    getSetting("lastPage").then((v) => {
-      if (v && PAGE_IDS.includes(v as PageId)) setPage(v as PageId);
-    });
+    getSetting("lastPage")
+      .then((v) => {
+        if (v && PAGE_IDS.includes(v as PageId)) setPage(v as PageId);
+      })
+      .finally(() => setPageRestored(true));
   }, []);
 
-  // Persist the last page so restart returns to it.
+  // Persist the last page so restart (and F5) returns to it - only after
+  // the saved one was read, or the initial "dashboard" would overwrite it.
   useEffect(() => {
+    if (!pageRestored) return;
     setSetting("lastPage", page);
     devLog("UI", "page", page);
-  }, [page]);
+  }, [page, pageRestored]);
 
   // Window state persistence: size/position/maximized, debounced.
   useEffect(() => {

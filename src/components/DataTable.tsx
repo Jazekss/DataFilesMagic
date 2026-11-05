@@ -71,6 +71,12 @@ export interface DataTableProps<T> {
    * toggle arrow in the first column. Sorting applies within each level.
    */
   treeParent?: (row: T) => string | null;
+  /**
+   * Multi-select: click selects a row, Ctrl+click toggles, Shift+click
+   * selects a range. Right-click on an unselected row selects only it.
+   */
+  selection?: Set<string>;
+  onSelectionChange?: (keys: Set<string>) => void;
 }
 
 export function DataTable<T>({
@@ -94,6 +100,8 @@ export function DataTable<T>({
   onRowDblClick,
   rowClassName,
   treeParent,
+  selection,
+  onSelectionChange,
 }: DataTableProps<T>) {
   const { t } = useI18n();
   const [prefs, setPrefs] = useState<Record<string, ColState>>({});
@@ -119,6 +127,7 @@ export function DataTable<T>({
   const [sort, setSort] = useState<{ col: string; dir: "asc" | "desc" } | null>(
     null,
   );
+  const anchor = useRef<string | null>(null);
 
   // Persisted sort state per table id.
   useEffect(() => {
@@ -201,6 +210,20 @@ export function DataTable<T>({
   const treeInfo = new Map(
     (tree ?? []).map((x) => [rowKey(x.row), x] as const),
   );
+  // No expandable row in view: no toggle placeholder (it only pushed
+  // every name to the right).
+  const anyKids = (tree ?? []).some((x) => x.nKids > 0);
+  // Checkboxes appear once something is selected (click a row).
+  const showChecks =
+    !!onSelectionChange && (selection?.size ?? 0) > 0 && viewRows.some((r) => selection!.has(rowKey(r)));
+  const toggleKey = (k: string) => {
+    if (!onSelectionChange) return;
+    const next = new Set(selection ?? []);
+    if (next.has(k)) next.delete(k);
+    else next.add(k);
+    anchor.current = k;
+    onSelectionChange(next);
+  };
 
   // Track the scroll container's size so the table can exactly fill it
   // (a spacer column absorbs the remainder - resizing one column never
@@ -255,7 +278,10 @@ export function DataTable<T>({
   const persist = useCallback(
     (colId: string, patch: Partial<ColState>) => {
       setPrefs((prev) => {
-        const cur = prev[colId] ?? { width: 0, visible: true, order: 0 };
+        // A column without a saved pref keeps its current place - order 0
+        // would move it to the front (it "jumped" left when resized).
+        const at = columns.findIndex((c) => c.id === colId);
+        const cur = prev[colId] ?? { width: 0, visible: true, order: at < 0 ? 0 : at };
         const next = { ...cur, ...patch };
         setColumnPref({
           table_id: tableId,
@@ -267,7 +293,7 @@ export function DataTable<T>({
         return { ...prev, [colId]: next };
       });
     },
-    [tableId],
+    [tableId, columns],
   );
 
   const cols = useMemo(() => {
@@ -307,7 +333,7 @@ export function DataTable<T>({
         [drag.id]: {
           width: w,
           visible: prev[drag.id]?.visible ?? true,
-          order: prev[drag.id]?.order ?? 0,
+          order: prev[drag.id]?.order ?? Math.max(0, columns.findIndex((c) => c.id === drag.id)),
         },
       }));
     };
@@ -426,15 +452,45 @@ export function DataTable<T>({
     [cols, prefs, persist, tableId, t],
   );
 
+  const onRowClick = (e: React.MouseEvent, row: T) => {
+    if (!onSelectionChange) return;
+    const k = rowKey(row);
+    const cur = selection ?? new Set<string>();
+    if (e.shiftKey && anchor.current) {
+      const keys = viewRows.map(rowKey);
+      const a = keys.indexOf(anchor.current);
+      const b = keys.indexOf(k);
+      if (a >= 0 && b >= 0) {
+        const [lo, hi] = a < b ? [a, b] : [b, a];
+        const next = new Set(e.ctrlKey || e.metaKey ? cur : []);
+        for (let i = lo; i <= hi; i++) next.add(keys[i]);
+        onSelectionChange(next);
+        return;
+      }
+    }
+    anchor.current = k;
+    if (e.ctrlKey || e.metaKey) {
+      const next = new Set(cur);
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
+      onSelectionChange(next);
+    } else {
+      onSelectionChange(cur.size === 1 && cur.has(k) ? new Set() : new Set([k]));
+    }
+  };
+
   const onRowContext = useCallback(
     (e: React.MouseEvent, row: T, colId: string | null) => {
       if (!contextMenu) return;
+      if (onSelectionChange && !(selection?.has(rowKey(row)))) {
+        onSelectionChange(new Set([rowKey(row)]));
+      }
       const items = contextMenu(row, colId);
       if (!items || items.length === 0) return;
       e.preventDefault();
       setCtx({ x: e.clientX, y: e.clientY, items });
     },
-    [contextMenu],
+    [contextMenu, onSelectionChange, selection, rowKey],
   );
 
   const spacerCol = (
@@ -609,7 +665,12 @@ export function DataTable<T>({
             {slice.map((row) => (
               <tr
                 key={rowKey(row)}
-                className={rowClassName?.(row)}
+                className={
+                  [rowClassName?.(row), selection?.has(rowKey(row)) ? "is-selected" : ""]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
+                onClick={onSelectionChange ? (e) => onRowClick(e, row) : undefined}
                 onContextMenu={(e) => onRowContext(e, row, null)}
                 onDoubleClick={
                   onRowDblClick ? () => onRowDblClick(row) : undefined
@@ -632,13 +693,23 @@ export function DataTable<T>({
                         onRowContext(e, row, c.def.id);
                       }}
                     >
+                      {i === 0 && showChecks && (
+                        <input
+                          type="checkbox"
+                          className="row-check"
+                          checked={selection?.has(rowKey(row)) ?? false}
+                          onClick={(e) => e.stopPropagation()}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                          onChange={() => toggleKey(rowKey(row))}
+                        />
+                      )}
                       {i === 0 && tree && (() => {
                         const ti = treeInfo.get(rowKey(row));
-                        if (!ti) return null;
+                        if (!ti || (!anyKids && ti.depth === 0)) return null;
                         return (
                           <span
                             className="tree-ind"
-                            style={{ paddingLeft: ti.depth * 16 }}
+                            style={{ paddingLeft: ti.depth * 14 }}
                           >
                             {ti.nKids > 0 ? (
                               <button

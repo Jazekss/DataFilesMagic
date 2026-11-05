@@ -2,15 +2,30 @@ import { useEffect, useMemo, useState } from "react";
 import type { FileEntry, ScanReport } from "../types";
 import { fmtBytes, getLastReport, getSetting, setSetting } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { useBulk } from "../lib/bulk";
 import { useSettings } from "../lib/settings";
 import { TableShell } from "../components/TableShell";
 import { fileColumns, fileContextMenu } from "../lib/columns";
 import type { ColDef } from "../components/DataTable";
 
-type Cat = "all" | "video" | "archive" | "image" | "installer" | "game" | "vm" | "other";
+type Cat =
+  | "all"
+  | "video"
+  | "audio"
+  | "photo"
+  | "document"
+  | "archive"
+  | "image"
+  | "installer"
+  | "game"
+  | "vm"
+  | "other";
 
 const EXT: Record<Exclude<Cat, "all" | "other">, string[]> = {
-  video: ["mp4", "mkv", "avi", "mov", "wmv", "webm", "m4v", "ts", "flv", "mpg", "mpeg"],
+  video: ["mp4", "mkv", "avi", "mov", "wmv", "webm", "m4v", "ts", "flv", "mpg", "mpeg", "3gp", "vob", "m2ts"],
+  audio: ["mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "wma", "aiff", "ape"],
+  photo: ["jpg", "jpeg", "png", "heic", "raw", "cr2", "cr3", "nef", "arw", "dng", "tif", "tiff", "psd", "psb", "ai", "gif", "webp"],
+  document: ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "epub", "txt", "csv"],
   archive: ["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "cab"],
   image: ["iso", "img", "bin", "cue", "mdf", "mds", "nrg", "dmg", "wim", "esd"],
   installer: ["exe", "msi", "msix", "msixbundle", "appx", "appxbundle"],
@@ -60,19 +75,22 @@ export function LargeFiles() {
       title: t("largeFiles.ext"),
       width: 60,
       value: (r) => extOf(r.name),
+      // Tinted by kind so videos / photos / audio stand out while browsing.
+      render: (r) => <span className={"lf-cat lf-" + catOf(r)}>{extOf(r.name) || "-"}</span>,
     },
     {
       id: "kind",
       title: t("uninstPage.kind"),
       width: 90,
       value: (r) => t(`largeFiles.cat.${catOf(r)}`),
+      render: (r) => <span className={"lf-cat lf-" + catOf(r)}>{t(`largeFiles.cat.${catOf(r)}`)}</span>,
     },
     // Size + date before the wide Path column so they stay visible.
     ...base.filter((c) => c.id === "size" || c.id === "modified"),
     ...base.slice(1).filter((c) => c.id !== "size" && c.id !== "modified"),
   ];
 
-  const cats: Cat[] = ["all", "video", "archive", "image", "installer", "game", "vm", "other"];
+  const cats: Cat[] = ["all", "video", "audio", "photo", "document", "archive", "image", "installer", "game", "vm", "other"];
   const byCat = (c: Cat) => (c === "all" ? files : files.filter((f) => catOf(f) === c));
   const tabs = cats
     .map((c) => {
@@ -85,6 +103,8 @@ export function LargeFiles() {
       };
     })
     .filter((x) => x.id === "all" || x.n > 0);
+
+  const lfBulk = useBulk<FileEntry>(t, fileContextMenu(t, cols));
 
   return (
     <>
@@ -121,7 +141,9 @@ export function LargeFiles() {
         rows={byCat(tab)}
         rowKey={(r) => r.path}
         tooltips={settings.tooltips}
-        contextMenu={fileContextMenu(t, cols)}
+        selection={lfBulk.selection}
+        onSelectionChange={lfBulk.onSelectionChange}
+        contextMenu={lfBulk.contextMenu}
         emptyText={t("largeFiles.empty")}
         info={t("largeFiles.hint")}
       />

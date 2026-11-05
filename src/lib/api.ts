@@ -739,3 +739,17 @@ export async function setDevLog(enabled: boolean): Promise<void> {
 export async function openLogFolder(): Promise<void> {
   if (isTauri) return invoke("open_log_folder");
 }
+
+/** Measured sizes of folders (cached 7 days in the backend). */
+export async function folderSizes(paths: string[]): Promise<Record<string, number>> {
+  if (!isTauri || paths.length === 0) return {};
+  return invoke("folder_sizes", { paths });
+}
+
+/**
+ * Folders that an installer put there (Program Files, ProgramData, Windows):
+ * never "portable", even when no uninstall entry points at them.
+ */
+export function isInstallerArea(path: string): boolean {
+  return /^[a-z]:\\(program files( \(x86\))?|programdata|windows)(\\|$)/i.test(path);
+}

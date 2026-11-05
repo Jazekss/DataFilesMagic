@@ -278,7 +278,20 @@ body {
   z-index: 1;
 }
 .tb-admin:hover:not(:disabled) { background: var(--panel-hover); color: var(--text); }
-.tb-admin.is-admin { color: #e2a33b; border-color: rgba(226, 163, 59, 0.5); cursor: default; }
+.tb-admin svg { color: #e5484d; }
+.tb-admin.is-admin { color: var(--text); cursor: default; }
+.tb-admin.is-admin svg { color: #22a06b; }
+.tb-admin-msg {
+  position: relative;
+  z-index: 1;
+  max-width: 360px;
+  margin-right: 8px;
+  font-size: 11px;
+  color: #e2a33b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .search-box { position: relative; display: inline-flex; align-items: center; min-width: 120px; }
 .search-box > svg { position: absolute; left: 7px; color: var(--muted); pointer-events: none; }
 .search-box .input { width: 100%; padding-left: 24px; padding-right: 22px; }
@@ -297,6 +310,17 @@ body {
 .search-box .sb-clear:hover { background: var(--panel-hover); color: var(--text); }
 .chip-toggle.on { border-color: var(--accent); color: var(--accent); }
 .badge-hidden { opacity: 0.75; font-style: italic; }
+.lf-cat { display: inline-block; padding: 0 5px; border-radius: 3px; font-size: 11px; line-height: 16px; }
+.lf-video { color: #c084fc; background: rgba(192, 132, 252, 0.14); }
+.lf-audio { color: #f472b6; background: rgba(244, 114, 182, 0.14); }
+.lf-photo { color: #34d399; background: rgba(52, 211, 153, 0.14); }
+.lf-document { color: #60a5fa; background: rgba(96, 165, 250, 0.14); }
+.lf-archive { color: #fbbf24; background: rgba(251, 191, 36, 0.14); }
+.lf-image { color: #fb923c; background: rgba(251, 146, 60, 0.14); }
+.lf-installer { color: #f87171; background: rgba(248, 113, 113, 0.14); }
+.lf-game { color: #a3e635; background: rgba(163, 230, 53, 0.14); }
+.lf-vm { color: #22d3ee; background: rgba(34, 211, 238, 0.14); }
+.lf-other { color: var(--muted); }
 .page-note { color: var(--muted); font-size: 11px; }
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 
@@ -428,6 +452,8 @@ body {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   box-shadow: inset 0 -2px 0 var(--accent);
 }
+.dtable tbody tr.is-selected td { background: color-mix(in srgb, var(--accent) 22%, transparent) !important; }
+.dtable tbody tr.is-selected { user-select: none; }
 .dtable tbody tr.is-new {
   background: color-mix(in srgb, var(--accent) 7%, transparent);
 }
@@ -1486,9 +1512,13 @@ a { color: var(--accent); }
 
 /* tree rows in DataTable */
 .tree-ind { display: inline-flex; align-items: center; }
-.tree-tog { width: 20px; height: 20px; padding: 0; margin-right: 4px; border: none; background: transparent; color: var(--accent); font-size: 15px; line-height: 20px; cursor: pointer; border-radius: 3px; }
+.tree-tog { width: 18px; height: 20px; padding: 0; margin-right: 0; border: none; background: transparent; color: var(--accent); font-size: 15px; line-height: 20px; cursor: pointer; border-radius: 3px; }
 .tree-tog:hover { background: rgba(127,127,127,.18); }
-.tree-tog-sp { display: inline-block; width: 24px; }
+.tree-tog-sp { display: inline-block; width: 18px; }
+.sync-msg { min-height: 18px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sync-msg.is-err { color: var(--danger, #e5534b); }
+.tab-hits { color: var(--accent); font-weight: 700; }
+.row-check { margin: 0 6px 0 0; vertical-align: middle; cursor: pointer; accent-color: var(--accent); }
 .tree-count { margin-left: 6px; font-size: 10px; opacity: .6; border: 1px solid rgba(127,127,127,.35); border-radius: 8px; padding: 0 5px; }
 
 /* scan targets: drives | folders | custom, 3 items per column */

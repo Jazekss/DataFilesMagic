@@ -16,6 +16,8 @@ import {
   listStoreApps,
   parentOf,
   setSetting,
+  folderSizes,
+  isInstallerArea,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
@@ -213,13 +215,30 @@ export function AppsGames() {
   }, [addPortable]);
 
   const folders = useMemo(() => report?.folders ?? [], [report]);
+  const nrm = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
+  // A registered "game" that holds other games (C:\Games) or has a
+  // generic name is a library folder, not a game.
+  const isLibrary = (c: CustomApp) => {
+    const p = nrm(c.path);
+    const name = (c.name || p.split(/[\\/]/).pop() || "").toLowerCase();
+    return (
+      /^(games?|spēles|игры|steamlibrary|steamapps|common|library|gog games|epic games)$/.test(name) ||
+      customApps.some((o) => o !== c && nrm(o.path).startsWith(p + "\\")) ||
+      launcherGames.some((g) => g.install_location && nrm(g.install_location).startsWith(p + "\\"))
+    );
+  };
+  const customGames = customApps.filter((c) => c.type === "game" && !isLibrary(c));
+  const libraryNames = new Set(
+    customApps
+      .filter((c) => c.type === "game" && isLibrary(c))
+      .map((c) => (c.name || nrm(c.path).split(/[\\/]/).pop() || "").toLowerCase()),
+  );
   // Names of user-registered games - scanned children get this owner via
   // install-location matching and count as games too. Launcher-known
   // games (Steam/Epic) count the same way.
   const gameNames = new Set(
     [
-      ...customApps
-        .filter((c) => c.type === "game")
+      ...customGames
         .map(
           (c) =>
             c.name ||
@@ -228,7 +247,9 @@ export function AppsGames() {
         ),
       ...launcherGames.map((g) => g.name),
       ...(apps ?? []).filter((a) => a.is_game).map((a) => a.name),
-    ].map((s) => s.toLowerCase()),
+    ]
+      .map((s) => s.toLowerCase())
+      .filter((s) => !libraryNames.has(s)),
   );
   // Registry-installed games (GOG/Ubisoft/standalone installers...) shown
   // in the Games tab like launcher games.
@@ -236,6 +257,7 @@ export function AppsGames() {
     (a) => a.is_game && a.install_location,
   );
   const foundNorm = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
+  const normPath = foundNorm;
   const foundEntry = (f: PortableFound): FolderEntry => {
     const e = portableEntry(f.path);
     e.name = f.name;
@@ -261,7 +283,7 @@ export function AppsGames() {
   // (registry/launcher/custom) game, plus user-registered games and
   // launcher stubs. Scanned game dirs with no known owner live in the
   // Portable games tab instead.
-  const gameRows = [
+  const gameRowsRaw = [
     ...folders.filter(
       (f) =>
         f.exists !== false &&
@@ -270,39 +292,37 @@ export function AppsGames() {
         (f.detected_type === "custom_game" ||
           f.owner_source === "launcher" ||
           (f.owner_app != null && gameNames.has(f.owner_app.toLowerCase()))) &&
-        !/appdata|programdata/i.test(f.path),
+        !/appdata|programdata/i.test(f.path) &&
+        !(report?.targets ?? []).some((x) => normPath(x) === normPath(f.path)),
     ),
     // Manually added games always appear, even before a rescan - unless
     // the folder turned out to be a container with listed children.
-    ...customApps
-      .filter((c) => c.type === "game")
+    ...customGames
       .map(customAppEntry)
-      .filter(
-        (e) =>
-          !folders.some((f) => f.path.toLowerCase() === e.path.toLowerCase()) &&
-          !hasListedChildren.has(e.path.toLowerCase()),
-      ),
+      .filter((e) => !folders.some((f) => normPath(f.path) === normPath(e.path))),
     // Launcher-known games (Steam/Epic) appear even before their install
     // dir lands in a scan report.
     ...[...launcherGames, ...registryGames]
-      .filter(
-        (g, i, arr) =>
-          arr.findIndex(
-            (x) =>
-              (x.install_location ?? "").toLowerCase() ===
-              (g.install_location ?? "").toLowerCase(),
-          ) === i,
-      )
-      .map(launcherGameEntry)
-      .filter((e) => {
-        const p = e.path.toLowerCase();
-        return (
-          e.path !== "" &&
-          !folders.some((f) => f.path.toLowerCase() === p) &&
-          !hasListedChildren.has(p)
-        );
-      }),
+      .filter((g) => !!g.install_location)
+      .map(launcherGameEntry),
   ];
+  // One row per game: same folder listed twice ("D:\Games\Stray" and
+  // "D:\Games\Stray\") keeps the scanned row; sub-folders of a game
+  // (Witcher 3\content, \dlc...) are part of that game, not games.
+  const gameRows = (() => {
+    const seen = new Set<string>();
+    const uniq = gameRowsRaw.filter((r) => {
+      const k = normPath(r.path);
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    const keys = uniq.map((r) => normPath(r.path));
+    return uniq.filter((r) => {
+      const k = normPath(r.path);
+      return !keys.some((o) => o !== k && k.startsWith(o + "\\"));
+    });
+  })();
   // Leftovers: ownerless lookalikes in AppData/ProgramData - never
   // structural containers, never owned app data.
   const leftoverRows = folders.filter(
@@ -347,22 +367,22 @@ export function AppsGames() {
   );
   // Measured sizes from the last scan fill in the often-missing (or
   // stale) registry EstimatedSize for installed apps.
-  const normPath = (s: string) => s.replace(/[\\/]+$/, "").toLowerCase();
   const byNormPath = new Map(folders.map((f) => [normPath(f.path), f]));
+  const [sizes, setSizes] = useState<Record<string, number>>({});
   const enrichedApps = useMemo(
     () =>
       (apps ?? []).map((a) => {
         const m = a.install_location
           ? byNormPath.get(normPath(a.install_location))
           : undefined;
-        return m && m.size_bytes > (a.estimated_size_bytes ?? 0)
-          ? { ...a, estimated_size_bytes: m.size_bytes }
-          : a;
+        const measured = a.install_location ? sizes[normPath(a.install_location)] ?? 0 : 0;
+        const best = Math.max(m?.size_bytes ?? 0, measured);
+        return best > (a.estimated_size_bytes ?? 0) ? { ...a, estimated_size_bytes: best } : a;
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [apps, folders],
+    [apps, folders, sizes],
   );
-  const portableRows = [
+  const portableRowsRaw = [
     ...portable.map(
       (p) =>
         byPath.get(p.replace(/[\\/]+$/, "").toLowerCase()) ?? portableEntry(p),
@@ -393,7 +413,57 @@ export function AppsGames() {
           !customApps.some((c) => foundNorm(c.path) === foundNorm(f.path)),
       )
       .map(foundEntry),
-  ];
+  ].filter(
+    // Installer areas are not portable unless the user added that root.
+    (r) => !isInstallerArea(r.path) || portableNorm.has(normPath(r.path)),
+  );
+
+  // Measured sizes for rows the scan did not size (registry EstimatedSize
+  // missing, folders deeper than the scan listed). Measured in the
+  // background in batches; cached by the backend.
+  const withSize = <T extends FolderEntry>(rows: T[]): T[] =>
+    rows.map((r) => {
+      const v = sizes[normPath(r.path)];
+      return v && v > r.size_bytes ? { ...r, size_bytes: v } : r;
+    });
+  const portableRows = withSize(portableRowsRaw);
+
+  // What still has no size: install folders and listed game/app folders.
+  const unsized = [
+    ...(apps ?? []).filter((a) => a.install_location && !a.estimated_size_bytes).map((a) => a.install_location!),
+    ...(storeApps ?? []).filter((a) => a.install_location && !a.estimated_size_bytes).map((a) => a.install_location!),
+    ...[...gameRows, ...pgameRows, ...portableRowsRaw].filter((r) => r.size_bytes === 0).map((r) => r.path),
+  ]
+    .filter((x) => x && !(normPath(x) in sizes))
+    .filter((x, i, arr) => arr.indexOf(x) === i);
+  const unsizedKey = unsized.slice(0, 400).join("|");
+  useEffect(() => {
+    if (!unsizedKey) return;
+    let stop = false;
+    (async () => {
+      const list = unsizedKey.split("|");
+      for (let i = 0; i < list.length && !stop; i += 25) {
+        const chunk = list.slice(i, i + 25);
+        const got = await folderSizes(chunk).catch(() => ({}) as Record<string, number>);
+        if (stop) return;
+        setSizes((prev) => {
+          const next = { ...prev };
+          // Mark every asked path so it is not asked again (0 = unreadable).
+          for (const c of chunk) next[normPath(c)] = 0;
+          for (const [k, v] of Object.entries(got)) next[normPath(k)] = v;
+          return next;
+        });
+      }
+    })();
+    return () => {
+      stop = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unsizedKey]);
+  const storeSized = (storeApps ?? []).map((a) => {
+    const v = a.install_location ? sizes[normPath(a.install_location)] : 0;
+    return v && v > (a.estimated_size_bytes ?? 0) ? { ...a, estimated_size_bytes: v } : a;
+  });
 
   const newGameNames = new Set(
     [...(apps ?? []), ...launcherGames]
@@ -677,8 +747,8 @@ export function AppsGames() {
           {...shellBase}
           tableId="apps_windows"
           columns={aStoreCols}
-          rows={storeApps ?? []}
-          rowKey={(r) => r.name}
+          rows={storeSized}
+          rowKey={(r) => r.name + "|" + (r.install_location ?? "")}
           contextMenu={appStoreMenu}
           onRowDblClick={setDetail}
           emptyText={storeApps === null ? t("apps.loading") : t("apps.empty")}
@@ -690,7 +760,7 @@ export function AppsGames() {
           {...shellBase}
           tableId="apps_games"
           columns={fCols}
-          rows={gameRows}
+          rows={withSize(gameRows)}
           rowKey={(r) => r.path}
           rowClassName={(r) => (gameIsNew(r) ? "is-new" : undefined)}
           contextMenu={pathContextMenu(t, fCols, { info: setDetail, uninstall: uninstRow })}
@@ -711,7 +781,7 @@ export function AppsGames() {
           {...shellBase}
           tableId="apps_pgames"
           columns={fCols}
-          rows={pgameRows}
+          rows={withSize(pgameRows)}
           rowKey={(r) => r.path}
           contextMenu={pathContextMenu(t, fCols, {
             info: setDetail,

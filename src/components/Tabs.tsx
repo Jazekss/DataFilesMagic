@@ -7,6 +7,8 @@ export interface TabDef {
   /** Overrides the rendered count text, e.g. "50 / 1,284". */
   countText?: string;
   disabled?: boolean;
+  /** Search hits in this tab, shown in bold after the count: "1072 (65)". */
+  hitCount?: number;
   /** Custom scope tabs get a subtle accent background. */
   custom?: boolean;
 }
@@ -76,7 +78,16 @@ export function Tabs({
         >
           {tab.label}
           {(tab.countText ?? tab.count) != null && (
-            <span className="tab-count">{tab.countText ?? tab.count}</span>
+            <span className="tab-count">
+              {tab.countText ?? tab.count}
+              {tab.hitCount != null && (
+                <>
+                  {" ("}
+                  <b className="tab-hits">{tab.hitCount}</b>
+                  {")"}
+                </>
+              )}
+            </span>
           )}
         </button>
       ))}

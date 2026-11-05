@@ -412,7 +412,7 @@ is_game: false, is_new: false, first_seen_at: None,
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                "Get-AppxPackage | Select-Object Name,Version,InstallLocation | ConvertTo-Json -Depth 2 -Compress",
+                "Get-AppxPackage | Select-Object Name,Publisher,Version,InstallLocation | ConvertTo-Json -Depth 2 -Compress",
             ])
             .output();
         let output = match output {
@@ -438,7 +438,7 @@ is_game: false, is_new: false, first_seen_at: None,
                     publisher: v
                         .get("Publisher")
                         .and_then(|p| p.as_str())
-                        .map(|s| s.to_string()),
+                        .and_then(publisher_from_dn),
                     version: v
                         .get("Version")
                         .and_then(|x| x.as_str())
@@ -460,6 +460,22 @@ is_game: false, is_new: false, first_seen_at: None,
     }
 
     /// `"key"\t\t"value"` parser for Valve ACF/VDF files.
+    /// Readable publisher from an Appx certificate subject
+    /// ("CN=Microsoft Windows, O=Microsoft Corporation, ...") - the O=
+    /// part, else CN=; GUID-like CNs are dropped.
+    pub fn publisher_from_dn(dn: &str) -> Option<String> {
+        let part = |k: &str| {
+            dn.split(',')
+                .map(|x| x.trim())
+                .find_map(|x| x.strip_prefix(k))
+                .map(|x| x.trim_matches('"').trim().to_string())
+                .filter(|x| !x.is_empty())
+        };
+        let v = part("O=").or_else(|| part("CN="))?;
+        let hexish = v.len() >= 30 && v.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+        if hexish { None } else { Some(v) }
+    }
+
     fn vdf_value(line: &str, key: &str) -> Option<String> {
         let t = line.trim_start();
         if !t.starts_with(&format!("\"{}\"", key)) {

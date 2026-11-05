@@ -246,8 +246,20 @@ fn title_case(s: &str) -> String {
 }
 
 /// Returns true when a path falls under a protected (RED) location.
+/// `X:/$Something...` - drive-root folders starting with `$` are Windows'
+/// own ($SysReset, $Windows.~WS / ~BT, $WinREAgent, $GetCurrent,
+/// $Recycle.Bin, $Extend) on every drive, together with their contents.
+fn dollar_root(p: &str) -> bool {
+    let mut it = p.split('/');
+    let drive = it.next().unwrap_or("");
+    drive.len() == 2 && drive.ends_with(':') && it.next().map(|s| s.starts_with('$')).unwrap_or(false)
+}
+
 pub fn is_protected_path(path: &Path) -> bool {
     let p = norm(path);
+    if dollar_root(&p) {
+        return true;
+    }
     for prefix in PROTECTED_PREFIXES {
         if p == *prefix || p.starts_with(&format!("{}/", prefix)) {
             return true;
@@ -258,6 +270,9 @@ pub fn is_protected_path(path: &Path) -> bool {
 
 pub fn is_protected_str(path: &str) -> bool {
     let p = norm_str(path);
+    if dollar_root(&p) {
+        return true;
+    }
     for prefix in PROTECTED_PREFIXES {
         if p == *prefix || p.starts_with(&format!("{}/", prefix)) {
             return true;
@@ -361,6 +376,14 @@ mod tests {
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
         classify(&path, &name)
+    }
+
+    #[test]
+    fn dollar_root_folders_are_protected() {
+        for p in [r"C:\$SysReset", r"C:\$Windows.~WS\Sources", r"D:\$RECYCLE.BIN", r"C:\$WinREAgent"] {
+            assert_eq!(cls(p).risk, Risk::Red, "expected RED for {}", p);
+        }
+        assert_ne!(cls(r"C:\Users\demo\$money").risk, Risk::Red);
     }
 
     #[test]

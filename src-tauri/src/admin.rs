@@ -52,7 +52,33 @@ pub fn is_admin() -> bool {
     is_elevated()
 }
 
-/// Starts a new elevated copy of the app (UAC prompt) and closes this one.
+/// Starts an elevated copy of this exe (UAC prompt). Ok = it was started.
+pub fn launch_elevated_copy() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let script = format!(
+        "$ErrorActionPreference='Stop'; try {{ Start-Process -FilePath '{}' -Verb RunAs; exit 0 }} catch {{ exit 5 }}",
+        exe.display().to_string().replace('\'', "''")
+    );
+    dlog!("INFO", "admin", "start elevated copy: {}", exe.display());
+    let out = hidden(Command::new("powershell").args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        &script,
+    ]))
+    .output()
+    .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        dlog!("WARN", "admin", "elevation refused");
+        Err("administrator permission was not granted".into())
+    }
+}
+
+/// Starts a new elevated copy of the app and closes this one.
 /// Returns Err when the prompt was refused - the current window stays.
 #[tauri::command]
 pub fn restart_as_admin(app: AppHandle) -> Result<(), String> {
@@ -64,28 +90,18 @@ pub fn restart_as_admin(app: AppHandle) -> Result<(), String> {
     if cfg!(debug_assertions) {
         return Err("dev_build".into());
     }
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let script = format!(
-        "$ErrorActionPreference='Stop'; try {{ Start-Process -FilePath '{}' -Verb RunAs; exit 0 }} catch {{ exit 5 }}",
-        exe.display().to_string().replace('\'', "''")
-    );
-    dlog!("INFO", "admin", "restart as admin: {}", exe.display());
-    let out = hidden(Command::new("powershell").args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        &script,
-    ]))
-    .output()
-    .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        dlog!("WARN", "admin", "restart as admin refused");
-        return Err("administrator permission was not granted".into());
-    }
+    launch_elevated_copy()?;
     app.exit(0);
     Ok(())
+}
+
+/// Setting "Always run as administrator": called at startup. Returns true
+/// when an elevated copy was started (this process should quit).
+pub fn auto_elevate(db: &crate::db::Db) -> bool {
+    if cfg!(debug_assertions) || is_elevated() || db.get_setting("alwaysAdmin").as_deref() != Some("1") {
+        return false;
+    }
+    launch_elevated_copy().is_ok()
 }
 
 /// "HKLM\SOFTWARE\..." -> "Computer\HKEY_LOCAL_MACHINE\SOFTWARE\..." (regedit form).

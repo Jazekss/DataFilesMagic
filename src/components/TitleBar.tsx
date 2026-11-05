@@ -11,10 +11,13 @@ export function TitleBar() {
   useEffect(() => {
     isAdmin().then(setAdmin).catch(() => setAdmin(false));
   }, []);
+  // window.alert is not shown in the app window - use an inline note.
+  const [adminMsg, setAdminMsg] = useState("");
   const elevate = () =>
-    restartAsAdmin().catch((e) =>
-      window.alert(String(e).includes("dev_build") ? t("admin.devBuild") : t("admin.refused")),
-    );
+    restartAsAdmin().catch((e) => {
+      setAdminMsg(String(e).includes("dev_build") ? t("admin.devBuild") : t("admin.refused"));
+      window.setTimeout(() => setAdminMsg(""), 6000);
+    });
 
   useEffect(() => {
     if (!isTauri) return;
@@ -71,6 +74,7 @@ export function TitleBar() {
           <span>{admin ? t("admin.badge") : t("admin.restart")}</span>
         </button>
       )}
+      {adminMsg && <span className="tb-admin-msg">{adminMsg}</span>}
       <div className="tb-buttons">
         <button
           className="tb-btn"
