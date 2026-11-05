@@ -5,7 +5,7 @@ export const REPO_URL = "https://github.com/Jazekss/DataFilesMagic";
 /** Raw community rules file - plain download, nothing is ever sent. */
 export const RULES_URL =
   "https://raw.githubusercontent.com/Jazekss/DataFilesMagic/main/rules/folders.json";
-export const COFFEE_URL = "https://buymeacoffee.com/jazeks";
+export const COFFEE_URL = "https://buymeacoffee.com/jazeknom";
 export const PROFILE_URL = "https://github.com/Jazekss";
 export const WEBSITE_URL = "https://jkdizains.lv";
 
@@ -40,6 +40,12 @@ function nameParent(path: string): [string, string] {
 export function searchUrl(path: string): string {
   const [name, parent] = nameParent(path);
   const q = `"${name}" folder ${parent} windows which program`;
+  return "https://www.google.com/search?q=" + encodeURIComponent(q);
+}
+
+/** Web search for an installed program / registry entry. */
+export function appSearchUrl(name: string, publisher?: string | null): string {
+  const q = `"${name}"${publisher ? " " + publisher : ""} program`;
   return "https://www.google.com/search?q=" + encodeURIComponent(q);
 }
 

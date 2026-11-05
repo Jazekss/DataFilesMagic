@@ -224,12 +224,6 @@ export function UninstallPage() {
 
   return (
     <>
-      <div className="page-head">
-        <div>
-          <h1>{t("uninstPage.title")}</h1>
-          <div className="sub">{t("uninstPage.subtitle")}</div>
-        </div>
-      </div>
       <TableShell
         tableId="uninstall_all"
         tabs={tabs}

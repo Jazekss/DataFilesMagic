@@ -13,7 +13,15 @@ interface Placed {
   r: Rect;
   d: TreeNode;
   depth: number;
+  /** Dir block with a title strip; its children sit below it. */
+  head: boolean;
+  /** Top-level block this one lives in - children share its hue. */
+  top: TreeNode;
 }
+
+/** Height of a folder's title strip (WizTree-style nesting). */
+const HEAD = 14;
+const MAX_DEPTH = 10;
 
 /**
  * Squarified treemap layout (Bruls/Huizing/van Wijk). Items are scaled so
@@ -94,41 +102,39 @@ function squarify(
 }
 
 /**
- * Recursively lay out a node's children inside `rect`. Sub-rectangles are
- * computed while they stay visible (>~6 px); deeper levels get a fixed
- * inset so each level keeps its own border.
+ * Recursively lay out a node's children inside `rect`, WizTree-style:
+ * a folder big enough gets a title strip (name + size) and its own
+ * children packed below it; small folders and files are plain blocks.
+ * Recursion stops once blocks get too small to see.
  */
-function place(
-  node: TreeNode,
-  rect: Rect,
-  depth: number,
-  out: Placed[],
-) {
+function place(node: TreeNode, rect: Rect, depth: number, out: Placed[], top?: TreeNode) {
   const kids = node.children;
-  if (!kids.length || rect.w < 8 || rect.h < 8 || depth >= 6) return;
+  if (!kids.length || rect.w < 6 || rect.h < 6 || depth >= MAX_DEPTH) return;
   const items = kids.map((d) => ({ v: d.size_bytes, d }));
   const rects = squarify(items, rect.x, rect.y, rect.w, rect.h);
   for (const { r, d } of rects) {
     if (r.w < 2 || r.h < 2) continue;
-    out.push({ r, d, depth });
-    place(
-      d,
-      { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 },
-      depth + 1,
-      out,
-    );
+    const head = d.is_dir && d.children.length > 0 && r.w >= 40 && r.h >= HEAD + 12;
+    const t0 = top ?? d;
+    out.push({ r, d, depth, head, top: t0 });
+    if (head) {
+      place(d, { x: r.x + 2, y: r.y + HEAD, w: r.w - 4, h: r.h - HEAD - 2 }, depth + 1, out, t0);
+    } else if (d.is_dir) {
+      place(d, { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 }, depth + 1, out, t0);
+    }
   }
 }
 
-/** Stable hue per name; deeper levels darken step by step. */
-function blockColor(d: TreeNode, depth: number): string {
+/** Hue from the top-level block (a folder and its contents read as one
+    group); deeper levels and files get darker. */
+function blockColor(d: TreeNode, depth: number, top: TreeNode): string {
   let hsh = 0;
-  for (let i = 0; i < d.path.length; i++) {
-    hsh = (hsh * 31 + d.path.charCodeAt(i)) | 0;
+  for (let i = 0; i < top.path.length; i++) {
+    hsh = (hsh * 31 + top.path.charCodeAt(i)) | 0;
   }
   const hue = ((hsh % 360) + 360) % 360;
-  const light = Math.max(14, 34 - depth * 4 - (d.is_dir ? 0 : 8));
-  return `hsl(${hue} ${d.is_dir ? 45 : 30}% ${light}%)`;
+  const light = Math.max(12, 36 - depth * 3.5 - (d.is_dir ? 0 : 7));
+  return `hsl(${hue} ${d.is_dir ? 48 : 32}% ${light}%)`;
 }
 
 export interface TreemapProps {
@@ -151,6 +157,7 @@ export function Treemap({ node, loading, onPick, selected }: TreemapProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [hover, setHover] = useState<TreeNode | null>(null);
+  const lastPick = useRef(0);
 
   useEffect(() => {
     const el = ref.current;
@@ -185,9 +192,9 @@ export function Treemap({ node, loading, onPick, selected }: TreemapProps) {
       {!loading && (!node || node.children.length === 0) && (
         <div className="empty-state">{t("browse.empty")}</div>
       )}
-      {placed.map(({ r, d, depth }) => {
-        const top = depth === 0;
-        const label = r.w > 70 && r.h > 24;
+      {placed.map(({ r, d, depth, head, top }) => {
+        // Leaf blocks (files, small folders) get a label when it fits.
+        const leafLabel = !head && r.w > 60 && r.h > 22;
         const isSel =
           !!selected &&
           !!d.path &&
@@ -204,22 +211,33 @@ export function Treemap({ node, loading, onPick, selected }: TreemapProps) {
               top: r.y,
               width: r.w,
               height: r.h,
-              background: blockColor(d, depth),
+              background: blockColor(d, depth, top),
               zIndex: depth,
             }}
             onClick={(e) => {
               e.stopPropagation();
-              if (d.is_dir && d.path) onPick(d);
+              // A double-click would drill twice (the second click lands
+              // on a block of the new view) - ignore clicks right after.
+              const now = Date.now();
+              if (now - lastPick.current < 400) return;
+              if (d.is_dir && d.path) {
+                lastPick.current = now;
+                onPick(d);
+              }
             }}
             onMouseEnter={() => setHover(d)}
             onMouseLeave={() => setHover((h) => (h === d ? null : h))}
           >
-            {top && label && (
+            {head && (
+              <span className="tm-head-label">
+                {d.name}
+                {r.w > 110 && <span className="tm-size-inline"> · {fmtBytes(d.size_bytes)}</span>}
+              </span>
+            )}
+            {leafLabel && (
               <span className="tm-label">
                 {d.name}
-                {r.h > 40 && (
-                  <span className="tm-size">{fmtBytes(d.size_bytes)}</span>
-                )}
+                {r.h > 36 && <span className="tm-size">{fmtBytes(d.size_bytes)}</span>}
               </span>
             )}
           </div>

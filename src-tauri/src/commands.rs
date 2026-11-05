@@ -189,6 +189,20 @@ pub fn start_scan(
             }
         }
         apply_user_overrides(&mut report, &db);
+        dlog!(
+            "INFO",
+            "scan",
+            "finished {} targets={:?} folders={} files={} denied={} no_owner={} new={} cancelled={} took={}s",
+            report.scan_id,
+            report.targets,
+            report.folders.len(),
+            report.files.len(),
+            report.denied_paths.len(),
+            report.folders.iter().filter(|f| f.owner_app.is_none()).count(),
+            report.folders.iter().filter(|f| f.is_new).count(),
+            report.cancelled,
+            report.finished_at - report.started_at
+        );
         db.insert_scan_results(&report.scan_id, report.finished_at, &report.folders);
         // Persist the full report so results survive reload/restart.
         db.save_report(&report);
@@ -320,10 +334,72 @@ fn store_sys_cache(db: &db::Db, r: &ScanReport, days: i64) {
 
 /// Safe Cleanup: empties GREEN folders (contents to the Recycle Bin).
 #[tauri::command]
-pub async fn empty_green_folders(paths: Vec<String>) -> Result<crate::uninstall::CleanupReport, String> {
-    tauri::async_runtime::spawn_blocking(move || crate::uninstall::empty_green_dirs(&paths))
+pub async fn empty_green_folders(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Result<crate::uninstall::CleanupReport, String> {
+    let rep = tauri::async_runtime::spawn_blocking(move || crate::uninstall::empty_green_dirs(&paths))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // Keep the stored report in step: emptied folders show what is left
+    // (files in use) instead of their old size until the next scan.
+    if !rep.remaining.is_empty() {
+        let mut cached = state.last.lock().clone().or_else(|| state.db.load_last_report());
+        if let Some(r) = cached.as_mut() {
+            let left: std::collections::HashMap<String, (u64, u64)> = rep
+                .remaining
+                .iter()
+                .map(|(p, f, b)| (p.to_lowercase(), (*f, *b)))
+                .collect();
+            for f in r.folders.iter_mut() {
+                if let Some((files, bytes)) = left.get(&f.path.trim_end_matches(['\\', '/']).to_lowercase()) {
+                    f.size_bytes = *bytes;
+                    f.file_count = *files;
+                    if *files == 0 {
+                        f.folder_count = 0;
+                    }
+                }
+            }
+            state.db.save_report(r);
+            *state.last.lock() = Some(r.clone());
+        }
+    }
+    dlog!("INFO", "cleanup", "emptied freed={} skipped={} remaining={:?}", rep.freed_bytes, rep.skipped_bytes, rep.remaining);
+    Ok(rep)
+}
+
+/// Frontend events for the test log (IPC calls, clicks, JS errors).
+#[tauri::command]
+pub fn dev_log(level: String, area: String, msg: String) {
+    crate::devlog::log(&level, &area, &msg);
+}
+
+#[derive(serde::Serialize)]
+pub struct DevLogInfo {
+    pub enabled: bool,
+    pub file: Option<String>,
+    pub dir: Option<String>,
+}
+
+#[tauri::command]
+pub fn dev_log_info() -> DevLogInfo {
+    DevLogInfo {
+        enabled: crate::devlog::enabled(),
+        file: crate::devlog::current_file().map(|p| p.to_string_lossy().to_string()),
+        dir: crate::devlog::dir().map(|p| p.to_string_lossy().to_string()),
+    }
+}
+
+#[tauri::command]
+pub fn set_dev_log(state: State<AppState>, enabled: bool) {
+    state.db.set_setting("devLog", if enabled { "1" } else { "0" });
+    crate::devlog::set_enabled(enabled);
+}
+
+#[tauri::command]
+pub fn open_log_folder() -> Result<(), String> {
+    let d = crate::devlog::dir().ok_or("no log folder")?;
+    open_path(d.to_string_lossy().to_string())
 }
 
 /// Drops the cached system-folder sizes - the next scan re-measures them.
@@ -366,6 +442,8 @@ fn apply_manual_overrides(report: &mut ScanReport, db: &db::Db) {
                 "game" => f.detected_type = "game_data".to_string(),
                 "cache" => f.detected_type = "cache".to_string(),
                 "save" => f.detected_type = "saves".to_string(),
+                // The user's own files (photos, videos, documents...).
+                "personal" => f.detected_type = "user_data".to_string(),
                 "ignore" => f.is_ignored = true,
                 _ => {}
             }
@@ -886,7 +964,10 @@ pub async fn uninstall_app(
             crate::uninstall::quiet_uninstall_string(&key)
         };
         let elevate = platform::is_windows() && !key.to_uppercase().starts_with("HKCU");
-        crate::uninstall::launch_uninstaller(&raw, quiet.as_deref(), silent.unwrap_or(true), elevate)
+        dlog!("INFO", "uninstall", "launch cmd={:?} quiet={:?} key={:?} silent={:?} elevate={}", raw, quiet, key, silent, elevate);
+        let r = crate::uninstall::launch_uninstaller(&raw, quiet.as_deref(), silent.unwrap_or(true), elevate);
+        dlog!(if r.is_ok() { "INFO" } else { "ERROR" }, "uninstall", "launch result {:?}", r);
+        r
     })
     .await
     .map_err(|e| e.to_string())?

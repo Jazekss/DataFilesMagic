@@ -76,6 +76,23 @@ fn file_entry(path: &Path, size: u64, modified: i64) -> FileEntry {
             .unwrap_or_else(|| "yellow".to_string()),
         exists: true,
         last_verified_at: 0,
+        is_hidden: is_hidden_path(path),
+    }
+}
+
+/// Windows "hidden" attribute (no link following).
+pub fn is_hidden_path(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        std::fs::symlink_metadata(path)
+            .map(|m| m.file_attributes() & 0x2 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
     }
 }
 
@@ -427,10 +444,11 @@ fn push_entry(
         exists: true,
         last_verified_at: 0,
         first_seen_at: None,
-is_new: false,
+        is_new: false,
         created_at: file_created_secs(path),
         is_link: is_link_path(path),
         is_container,
+        is_hidden: is_hidden_path(path),
     });
     ctx.entries.fetch_add(1, Ordering::Relaxed);
 }
@@ -813,13 +831,17 @@ pub fn run_scan(
     let last_emit = Mutex::new(Instant::now() - Duration::from_millis(500));
 
     let progress = |path: &Path| {
-        // While paused emit without throttling so the UI state updates.
+        // While paused every worker thread sits in wait_while_paused and
+        // calls this every 80 ms with its own path - emitting all of that
+        // re-rendered the page dozens of times a second (flicker). A slow
+        // heartbeat is enough to show the paused state.
         let paused = pause.load(Ordering::Relaxed);
         let mut le = match last_emit.lock() {
             Ok(l) => l,
             Err(_) => return,
         };
-        if le.elapsed() >= Duration::from_millis(120) || paused {
+        let gap = if paused { 600 } else { 120 };
+        if le.elapsed() >= Duration::from_millis(gap) {
             *le = Instant::now();
             drop(le);
             if let Ok(mut f) = on_progress.lock() {
@@ -2082,6 +2104,7 @@ mod tests {
             note: None,
             exists: true,
             last_verified_at: 0,
+            is_hidden: false,
             first_seen_at: None,
 is_new: false,
             created_at: 0,
@@ -2173,6 +2196,7 @@ is_game: false, is_new: false, first_seen_at: None,
                     note: None,
                     exists: true,
                     last_verified_at: 0,
+                    is_hidden: false,
                     first_seen_at: None,
 is_new: false,
             created_at: 0,
@@ -2197,6 +2221,7 @@ is_new: false,
                     note: None,
                     exists: true,
                     last_verified_at: 0,
+                    is_hidden: false,
                     first_seen_at: None,
 is_new: false,
             created_at: 0,
@@ -2237,6 +2262,7 @@ is_new: false,
                 note: None,
                 exists: true,
                 last_verified_at: 0,
+                is_hidden: false,
                 first_seen_at: None,
 is_new: false,
             created_at: 0,

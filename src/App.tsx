@@ -1,3 +1,4 @@
+import { devLog } from "./lib/devlog";
 import { useEffect, useState } from "react";
 import { getCurrentWindow, PhysicalSize, PhysicalPosition } from "@tauri-apps/api/window";
 import type { DriveInfo, PageId, PlatformInfo } from "./types";
@@ -108,8 +109,18 @@ function Shell() {
   // First-run splash shows once; the flag lives in settings storage.
   const [splashSeen, setSplashSeen] = useState<boolean | null>(null);
 
+  // Drive fill is live: refreshed on every page change and when the window
+  // gets focus again (e.g. after deleting files in Explorer).
   useEffect(() => {
     getDrives().then(setDrives);
+  }, [page]);
+  useEffect(() => {
+    const onFocus = () => void getDrives().then(setDrives);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
+
+  useEffect(() => {
     getPlatformInfo().then(setPlatform);
     getSetting("splash_seen").then((v) => setSplashSeen(v === "1"));
     // Community folder rules: daily download when online lookup is on.
@@ -123,6 +134,7 @@ function Shell() {
   // Persist the last page so restart returns to it.
   useEffect(() => {
     setSetting("lastPage", page);
+    devLog("UI", "page", page);
   }, [page]);
 
   // Window state persistence: size/position/maximized, debounced.

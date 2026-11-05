@@ -134,6 +134,7 @@ fn folder(
         note: None,
         exists: true,
         last_verified_at: 1_756_000_000,
+        is_hidden: false,
         first_seen_at: None,
 is_new: false,
             created_at: 0,
@@ -289,6 +290,7 @@ pub fn mock_report() -> ScanReport {
             risk: "yellow".into(),
             exists: true,
             last_verified_at: 1_756_000_000,
+            is_hidden: false,
         },
         FileEntry {
             path: r"C:\Users\demo\Downloads\gamepack.7z".into(),
@@ -301,6 +303,7 @@ pub fn mock_report() -> ScanReport {
             risk: "yellow".into(),
             exists: true,
             last_verified_at: 1_756_000_000,
+            is_hidden: false,
         },
         FileEntry {
             path: r"C:\Users\demo\Videos\capture-2026-08-02.mkv".into(),
@@ -313,6 +316,7 @@ pub fn mock_report() -> ScanReport {
             risk: "yellow".into(),
             exists: true,
             last_verified_at: 1_756_000_000,
+            is_hidden: false,
         },
     ];
     ScanReport {

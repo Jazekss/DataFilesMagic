@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../devlog";
 import { getSetting, isTauri } from "../api";
 import { OfflineRulesProvider } from "./offlineRulesProvider";
 import { OnlineLookupProvider } from "./onlineLookupProvider";

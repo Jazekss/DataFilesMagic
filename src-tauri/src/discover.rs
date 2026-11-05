@@ -343,12 +343,36 @@ fn interpret(raw: RawHit) -> OnlineHit {
 }
 
 /// Looks names up online, using/refreshing the cache in `db`.
+/// Names that say nothing about a program ("New folder", "Backup", "Old",
+/// "2024"...): searching them online only finds random pages.
+pub fn is_generic_name(q: &str) -> bool {
+    const GENERIC: &[&str] = &[
+        "new folder", "jauna mape", "новая папка", "neuer ordner", "nouveau dossier", "nowy folder",
+        "folder", "mape", "temp", "tmp", "test", "tests", "backup", "backups", "old", "new",
+        "copy", "kopija", "data", "files", "file", "misc", "stuff", "other", "various", "archive",
+        "archives", "downloads", "download", "documents", "docs", "images", "image", "pictures",
+        "photos", "photo", "video", "videos", "movies", "music", "audio", "media", "work", "projects",
+        "project", "private", "personal", "export", "exports", "import", "output", "input", "logs",
+        "log", "cache", "config", "settings", "save", "saves", "install", "installers", "setup",
+        "programs", "apps", "games", "tools", "utils", "users", "user", "home", "desktop",
+    ];
+    let l = q.trim().to_lowercase();
+    // "New folder (2)", "Jauna mape 3"
+    let base = l
+        .trim_end_matches(|c: char| c.is_ascii_digit() || c == '(' || c == ')' || c == ' ' || c == '-' || c == '_')
+        .trim();
+    if base.is_empty() || l.chars().all(|c| c.is_ascii_digit() || !c.is_alphanumeric()) {
+        return true;
+    }
+    GENERIC.contains(&base)
+}
+
 pub fn lookup(db: &crate::db::Db, names: &[String]) -> Vec<OnlineHit> {
     let mut out = Vec::new();
     let mut todo = Vec::new();
     for n in names {
         let q = clean_name(n);
-        if q.chars().filter(|c| c.is_alphanumeric()).count() < 3 {
+        if q.chars().filter(|c| c.is_alphanumeric()).count() < 3 || is_generic_name(&q) {
             continue;
         }
         match db
@@ -384,6 +408,16 @@ pub fn lookup(db: &crate::db::Db, names: &[String]) -> Vec<OnlineHit> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn generic_names_are_not_looked_up() {
+        assert!(super::is_generic_name("New folder"));
+        assert!(super::is_generic_name("New folder (2)"));
+        assert!(super::is_generic_name("Jauna mape"));
+        assert!(super::is_generic_name("2024"));
+        assert!(!super::is_generic_name("Ollama"));
+        assert!(!super::is_generic_name("Hollow Knight"));
+    }
+
     use super::*;
 
     #[test]

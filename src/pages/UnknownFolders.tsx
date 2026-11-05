@@ -4,6 +4,7 @@ import {
   getLastReport,
   isStructuralFolder,
   onlineIdentify,
+  removeFolderOverride,
   setFolderOverride,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
@@ -13,7 +14,12 @@ import { DetailsModal } from "../components/DetailsModal";
 import { folderColumns, pathContextMenu } from "../lib/columns";
 import { buildFolderTree } from "../lib/collapse";
 
-type Tab = "unknown" | "online" | "appdata" | "gamedata" | "cache" | "ignored";
+type Tab = "unknown" | "online" | "personal" | "appdata" | "gamedata" | "cache" | "ignored";
+
+/** The user's own files: marked by the user, or inside a library folder. */
+const LIBRARY = /\\users\\[^\\]+\\(videos|pictures|music|downloads|desktop|onedrive[^\\]*)(\\|$)/i;
+const isPersonal = (f: FolderEntry) => f.detected_type === "user_data" || LIBRARY.test(f.path);
+const isSave = (f: FolderEntry) => f.detected_type.includes("save");
 
 const norm = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
 
@@ -73,6 +79,9 @@ export function UnknownFolders() {
           !f.is_ignored &&
           !f.owner_app &&
           !insideOwned(f) &&
+          // Personal folders and game saves have their own tabs.
+          !isPersonal(f) &&
+          !isSave(f) &&
           (f.detected_type === "unknown" ||
             f.detected_type === "app_data" ||
             f.detected_type.includes("portable") ||
@@ -118,6 +127,7 @@ export function UnknownFolders() {
   const byTab: Record<Tab, FolderEntry[]> = {
     unknown: unknownAll.filter((f) => !hits[f.name]),
     online: unknownAll.filter((f) => hits[f.name]).map(withHint),
+    personal: live.filter((f) => !f.is_ignored && isPersonal(f) && (!f.owner_app || f.detected_type === "user_data")),
     appdata: live.filter(
       (f) => f.detected_type === "app_data" && !f.is_ignored && !insideOwned(f),
     ),
@@ -159,6 +169,7 @@ export function UnknownFolders() {
   const tabs = [
     { id: "unknown", label: t("unknown.tabUnknown"), count: byTab.unknown.length },
     { id: "online", label: t("unknown.tabOnline"), count: byTab.online.length },
+    { id: "personal", label: t("unknown.tabPersonal"), count: byTab.personal.length },
     { id: "appdata", label: t("unknown.tabAppData"), count: byTab.appdata.length },
     { id: "gamedata", label: t("unknown.tabGameData"), count: byTab.gamedata.length },
     { id: "cache", label: t("unknown.tabCache"), count: byTab.cache.length },
@@ -177,13 +188,7 @@ export function UnknownFolders() {
 
   return (
     <>
-      <div className="page-head">
-        <div>
-          <h1>{t("unknown.title")}</h1>
-          <div className="sub">{t("unknown.subtitle")}</div>
-        </div>
-        {looking && <span className="muted">{t("apps.identifying")}</span>}
-      </div>
+      {looking && <div className="page-note">{t("apps.identifying")}</div>}
 
       {notice && <div className="banner">{notice}</div>}
 
@@ -199,7 +204,21 @@ export function UnknownFolders() {
         rowKey={(r) => r.path}
         tooltips={settings.tooltips}
         contextMenu={(row, col) => {
-          const items = baseMenu(row, col) ?? [];
+          const items = [...(baseMenu(row, col) ?? [])];
+          if (!row.is_container) {
+            const marked = row.detected_type === "user_data";
+            items.unshift(
+              {
+                label: marked ? t("unknown.unmarkPersonal") : t("unknown.markPersonal"),
+                onClick: () =>
+                  void (marked
+                    ? removeFolderOverride(row.path)
+                    : setFolderOverride(row.path, t("unknown.personalOwner"), "personal", "")
+                  ).then(load),
+              },
+              { separator: true },
+            );
+          }
           if (hits[row.name]) {
             return [
               {
@@ -214,7 +233,13 @@ export function UnknownFolders() {
         }}
         onRowDblClick={setDetail}
         emptyText={t("unknown.empty")}
-        info={tab === "online" ? t("unknown.onlineHint") : t("unknown.hint")}
+        info={
+          tab === "online"
+            ? t("unknown.onlineHint")
+            : tab === "personal"
+              ? t("unknown.personalHint")
+              : t("unknown.hint")
+        }
       />
       <DetailsModal entry={detail} onClose={() => setDetail(null)} onChanged={load} />
     </>

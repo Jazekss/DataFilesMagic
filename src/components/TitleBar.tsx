@@ -1,12 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { isTauri } from "../lib/api";
+import { isAdmin, isTauri, restartAsAdmin } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import logo from "../assets/logo.png";
 
 export function TitleBar() {
   const { t } = useI18n();
   const [maximized, setMaximized] = useState(false);
+  const [admin, setAdmin] = useState<boolean | null>(null);
+  useEffect(() => {
+    isAdmin().then(setAdmin).catch(() => setAdmin(false));
+  }, []);
+  const elevate = () =>
+    restartAsAdmin().catch((e) =>
+      window.alert(String(e).includes("dev_build") ? t("admin.devBuild") : t("admin.refused")),
+    );
 
   useEffect(() => {
     if (!isTauri) return;
@@ -44,6 +52,25 @@ export function TitleBar() {
         <span className="tb-tag">{t("app.tagline")}</span>
       </div>
       <div className="tb-spacer" />
+      {isTauri && admin !== null && (
+        <button
+          className={"tb-admin" + (admin ? " is-admin" : "")}
+          title={admin ? t("admin.active") : t("admin.restartHint")}
+          disabled={admin}
+          onClick={() => void elevate()}
+        >
+          <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden>
+            <path
+              d="M8 1.2 2.5 3.3v4.2c0 3.3 2.3 6.1 5.5 7.3 3.2-1.2 5.5-4 5.5-7.3V3.3z"
+              fill={admin ? "currentColor" : "none"}
+              stroke="currentColor"
+              strokeWidth="1.3"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span>{admin ? t("admin.badge") : t("admin.restart")}</span>
+        </button>
+      )}
       <div className="tb-buttons">
         <button
           className="tb-btn"

@@ -10,10 +10,27 @@ import {
   markPortableApp,
   openInDirTree,
   openPath,
+  openRegistryKey,
   parentOf,
   setIgnored,
   setUserLabel,
+  webSearch,
 } from "./api";
+import { appSearchUrl } from "./community";
+
+/** "HKLM\SOFTWARE\X" -> "HKEY_LOCAL_MACHINE\SOFTWARE\X" (pastes into regedit). */
+export function fullRegistryKey(key: string): string {
+  const i = key.indexOf("\\");
+  const hive = (i < 0 ? key : key.slice(0, i)).toUpperCase();
+  const rest = i < 0 ? "" : key.slice(i);
+  const map: Record<string, string> = {
+    HKLM: "HKEY_LOCAL_MACHINE",
+    HKCU: "HKEY_CURRENT_USER",
+    HKCR: "HKEY_CLASSES_ROOT",
+    HKU: "HKEY_USERS",
+  };
+  return (map[hive] ?? hive) + rest;
+}
 import { RiskBadge } from "../components/RiskBadge";
 import { folderActionItems } from "../components/FolderActions";
 import type { TFunction } from "./types";
@@ -278,6 +295,7 @@ export function entryStatus(r: FolderEntry): string {
   if (r.risk === "red") return "protected";
   if (r.is_ignored) return "ignored";
   if (r.detected_type === "tool_data") return "tool_data";
+  if (r.detected_type === "user_data") return "user_data";
   const dt = r.detected_type;
   const src = r.owner_source ?? "";
   if (r.owner_app) {
@@ -353,6 +371,11 @@ export function folderColumns(
             )}
             {r.name}
             {r.is_new && <span className="badge-new">{t("badge.new")}</span>}
+            {r.is_hidden && (
+              <span className="badge-soft badge-hidden" title={t("badge.hiddenHint")}>
+                {t("badge.hidden")}
+              </span>
+            )}
             {(r.owner_source === "portable" ||
               r.detected_type.startsWith("portable")) && (
               <span className="badge-soft">{t("badge.portable")}</span>
@@ -456,6 +479,32 @@ export function folderColumns(
   return cols;
 }
 
+const PERSONAL_EXT = new Set([
+  // video / audio
+  "mp4", "mkv", "avi", "mov", "wmv", "webm", "m4v", "ts", "flv", "mpg", "mpeg", "3gp",
+  "mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "wma",
+  // photos / design
+  "jpg", "jpeg", "png", "heic", "raw", "cr2", "cr3", "nef", "arw", "dng", "tif", "tiff", "psd", "ai", "svg",
+  // documents
+  "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "txt", "epub",
+  // archives / disk images the user put there
+  "zip", "rar", "7z", "iso",
+]);
+/** Folders where a media/document file is still program or system data. */
+const NON_PERSONAL_DIR =
+  /\\(windows|program files( \(x86\))?|programdata|appdata|\$recycle\.bin|system volume information|steamapps|games|steamlibrary|epic games|riot games|gog galaxy|ubisoft|ea games|origin games|xboxgames|windowsapps)(\\|$)/i;
+/**
+ * A user's own file (video, photo, document, archive) outside system,
+ * program and game folders: shown as "Personal" instead of a risk level -
+ * it is neither junk nor something the app depends on.
+ */
+export function isPersonalFile(f: { name: string; path: string; risk?: string | null }): boolean {
+  if (f.risk === "red") return false;
+  const i = f.name.lastIndexOf(".");
+  if (i <= 0 || !PERSONAL_EXT.has(f.name.slice(i + 1).toLowerCase())) return false;
+  return !NON_PERSONAL_DIR.test(f.path);
+}
+
 export function fileColumns(t: TFunction): ColDef<FileEntry>[] {
   return [
     {
@@ -470,7 +519,14 @@ export function fileColumns(t: TFunction): ColDef<FileEntry>[] {
             {r.name} · {t("state.pathMissing")}
           </span>
         ) : (
-          r.name
+          <>
+            {r.name}
+            {r.is_hidden && (
+              <span className="badge-soft badge-hidden" title={t("badge.hiddenHint")}>
+                {t("badge.hidden")}
+              </span>
+            )}
+          </>
         ),
     },
     {
@@ -514,9 +570,17 @@ export function fileColumns(t: TFunction): ColDef<FileEntry>[] {
       id: "risk",
       title: t("table.risk"),
       width: 90,
-      value: (r) => (r.risk ?? "-").toUpperCase(),
+      value: (r) => (isPersonalFile(r) ? "user" : (r.risk ?? "-")).toUpperCase(),
       render: (r) =>
-        r.risk ? <RiskBadge risk={r.risk} /> : <span className="muted">-</span>,
+        isPersonalFile(r) ? (
+          <span title={t("risk.userHint")}>
+            <RiskBadge risk="user" />
+          </span>
+        ) : r.risk ? (
+          <RiskBadge risk={r.risk} />
+        ) : (
+          <span className="muted">-</span>
+        ),
     },
   ];
 }
@@ -581,6 +645,27 @@ export function appContextMenu(
         onClick: () => copyText(row.uninstall_command!),
       });
     }
+    if (row.registry_key) {
+      items.push(
+        { separator: true },
+        {
+          label: t("ctx.openRegistry"),
+          disabled: !isTauri,
+          onClick: () => void openRegistryKey(row.registry_key!),
+        },
+        {
+          label: t("ctx.copyRegistry"),
+          onClick: () => copyText(fullRegistryKey(row.registry_key!)),
+        },
+      );
+    }
+    items.push(
+      { separator: true },
+      {
+        label: t("fa.searchOnline"),
+        onClick: () => void webSearch(appSearchUrl(row.name, row.publisher), row.name),
+      },
+    );
     return items;
   };
 }

@@ -50,6 +50,9 @@ pub struct CleanupReport {
     pub freed_bytes: u64,
     #[serde(default)]
     pub skipped_bytes: u64,
+    /// Safe Cleanup: what is left in each emptied folder (path, files, bytes).
+    #[serde(default)]
+    pub remaining: Vec<(String, u64, u64)>,
 }
 
 /// Folder/key names that are shared by many programs - never removed as
@@ -370,6 +373,20 @@ pub fn run_elevated_ps(script: &str, wait: bool) -> Result<(), String> {
     let mut body = vec![0xEF, 0xBB, 0xBF];
     body.extend_from_slice(script.as_bytes());
     std::fs::write(&file, body).map_err(|e| e.to_string())?;
+    // Already running as administrator: no UAC prompt, run the script directly.
+    if crate::admin::is_elevated() {
+        dlog!("INFO", "admin", "elevated already - running script directly (wait={})", wait);
+        let mut cmd = Command::new("powershell");
+        hidden(cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(&file));
+        let r = if wait {
+            let o = cmd.output().map(|_| ()).map_err(|e| e.to_string());
+            let _ = std::fs::remove_file(&file);
+            o
+        } else {
+            cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+        };
+        return r;
+    }
     let launcher = format!(
         "$ErrorActionPreference='Stop'; try {{ Start-Process -FilePath powershell -Verb RunAs {} -WindowStyle Hidden \
          -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',{}) ; exit 0 }} catch {{ exit 5 }}",
@@ -474,6 +491,7 @@ pub fn launch_uninstaller(
             (e, a, false)
         }
     };
+    dlog!("INFO", "uninstall", "resolved exe={:?} args={:?} silent_form={}", exe, args, is_silent);
     let exe = expand_env(&exe);
     if elevate {
         let script = format!(
@@ -529,7 +547,11 @@ fn elevated_cleanup(keys: &[String], folders: &[PathBuf]) -> Result<(Vec<String>
             "if (Test-Path -LiteralPath {q}) {{ try {{ [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory({q}, 'OnlyErrorDialogs', 'SendToRecycleBin') }} catch {{ }} }}\r\n"
         ));
     }
-    run_elevated_ps(&script, true)?;
+    dlog!("INFO", "cleanup", "elevated retry keys={:?} folders={:?}", keys, folders);
+    if let Err(e) = run_elevated_ps(&script, true) {
+        dlog!("WARN", "cleanup", "elevation refused/failed: {}", e);
+        return Err(e);
+    }
     Ok((
         keys.iter().filter(|k| !reg_exists(k)).cloned().collect(),
         folders.iter().filter(|f| !f.exists()).cloned().collect(),
@@ -810,6 +832,7 @@ pub fn apply(
             }
         }
     }
+    dlog!("INFO", "cleanup", "app={:?} deleted={:?} kept={:?} errors={:?} elevated={}", app.name, rep.deleted, rep.kept, rep.errors, rep.elevated);
     rep
 }
 
@@ -871,7 +894,8 @@ pub fn empty_green_dirs(paths: &[String]) -> CleanupReport {
     .output();
     let _ = std::fs::remove_file(&list);
     for (d, b) in ok_dirs.iter().zip(before) {
-        let after = crate::mover::tree_stats(d).1;
+        let (files_left, after, _) = crate::mover::tree_stats(d);
+        rep.remaining.push((d.to_string_lossy().to_string(), files_left, after));
         rep.freed_bytes += b.saturating_sub(after);
         rep.deleted.push(d.to_string_lossy().to_string());
         if after > 0 {

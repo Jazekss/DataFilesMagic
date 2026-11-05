@@ -15,7 +15,7 @@ export function CoffeeButton({ small }: { small?: boolean }) {
       type="button"
       className={"bmc-btn" + (small ? " small" : "")}
       onClick={() => go(COFFEE_URL)}
-      title="buymeacoffee.com/jazeks"
+      title="buymeacoffee.com/jazeknom"
     >
       <span className="bmc-cup" aria-hidden>
         ☕

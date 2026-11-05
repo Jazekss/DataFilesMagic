@@ -62,6 +62,9 @@ pub struct FolderEntry {
     /// very first scan, which only records a baseline).
     #[serde(default)]
     pub is_new: bool,
+    /// Has the Windows "hidden" attribute.
+    #[serde(default)]
+    pub is_hidden: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,6 +85,9 @@ pub struct FileEntry {
     pub exists: bool,
     #[serde(default)]
     pub last_verified_at: i64,
+    /// Has the Windows "hidden" attribute.
+    #[serde(default)]
+    pub is_hidden: bool,
 }
 
 fn default_true() -> bool {

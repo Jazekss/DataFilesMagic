@@ -1,3 +1,5 @@
+import { devLogInfo, openLogFolder, setDevLog, type DevLogInfo } from "../lib/api";
+import { copyText } from "../lib/columns";
 import { useEffect, useState } from "react";
 import type { PlatformInfo } from "../types";
 import {
@@ -26,18 +28,15 @@ import { GITHUB_URL } from "../components/Sidebar";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   communityRulesInfo,
-  fmtBytes,
   fmtDate,
-  forgetMovedItem,
   listMovedItems,
-  openPath,
   type CommunityInfo,
   type MovedItem,
 } from "../lib/api";
 import { REPO_URL, syncCommunityRules } from "../lib/community";
 import { AuthorLinks, CoffeeButton } from "../components/AuthorLinks";
 import { PublishersCard } from "../components/PublishersEditor";
-import { requestRestore } from "../components/FolderActions";
+import { MovedFolders } from "../components/MovedFolders";
 import { RelinkPanel } from "../components/RelinkPanel";
 
 const ACCENT_COLORS: Record<Accent, string> = {
@@ -50,11 +49,13 @@ const ACCENT_COLORS: Record<Accent, string> = {
 
 export function Settings() {
   const { t } = useI18n();
+  const [logInfo, setLogInfo] = useState<DevLogInfo | null>(null);
   const { settings, update } = useSettings();
   const [platform, setPlatform] = useState<PlatformInfo | null>(null);
   const [customLangs, setCustomLangs] = useState<CustomLang[]>([]);
   const [moveTarget, setMoveTarget] = useState("");
   const [moved, setMoved] = useState<MovedItem[]>([]);
+  const [movedView, setMovedView] = useState<string | null>(null);
   const [community, setCommunity] = useState<CommunityInfo | null>(null);
   const [syncMsg, setSyncMsg] = useState("");
   const reloadMoved = () => {
@@ -69,16 +70,11 @@ export function Settings() {
   useEffect(() => {
     getPlatformInfo().then(setPlatform);
     listCustomLanguages().then(setCustomLangs);
+    devLogInfo().then(setLogInfo);
   }, []);
 
   return (
     <>
-      <div className="page-head">
-        <div>
-          <h1>{t("settings.title")}</h1>
-        </div>
-      </div>
-
       <div className="settings-grid">
         <div className="settings-col">
           <div className="panel sp-app">
@@ -226,63 +222,68 @@ export function Settings() {
               </div>
               <div className="row">
                 <span className="lbl">{t("mv.movedList")}</span>
-                <button className="btn" onClick={reloadMoved}>
-                  {t("mv.recheck")}
-                </button>
+                <span style={{ display: "flex", gap: 6 }}>
+                  <button className="btn" onClick={reloadMoved}>
+                    {t("mv.recheck")}
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={moved.length === 0}
+                    onClick={() => setMovedView("all")}
+                  >
+                    {t("mv.viewAll")}
+                  </button>
+                </span>
               </div>
+              <MovedFolders
+                moved={moved}
+                onChanged={reloadMoved}
+                view={movedView}
+                setView={setMovedView}
+              />
+            </div>
+          </div>
+          <div className="panel sp-devlog">
+            <div className="panel-head">{t("devlog.title")}</div>
+            <div className="panel-body">
               <div className="row">
-                <div className="moved-list">
-                  {moved.length === 0 && (
-                    <span className="muted">{t("mv.nothingMoved")}</span>
-                  )}
-                  {moved.map((m) => (
-                    <div className="moved-item" key={m.original}>
-                      <div>
-                        <b>{m.owner || m.original.split(/[\\/]/).pop()}</b>{" "}
-                        <span className="muted">
-                          {fmtBytes(m.size_bytes)} · {fmtDate(m.moved_at)}
-                        </span>
-                        <div className="muted">{m.original}</div>
-                        <div className="muted">⇢ {m.target}</div>
-                        {!m.ok && <div className="bad">{t("mv.broken")}</div>}
-                        {m.leftover && (
-                          <div className="bad">{t("mv.leftover", { path: m.leftover })}</div>
-                        )}
-                      </div>
-                      <div style={{ display: "flex", gap: 4, alignItems: "start" }}>
-                        <button className="btn" onClick={() => openPath(m.target)}>
-                          {t("ctx.openFolder")}
-                        </button>
-                        {m.ok ? (
-                          <button
-                            className="btn"
-                            onClick={() =>
-                              requestRestore(
-                                {
-                                  path: m.original,
-                                  name: m.original.split(/[\\/]/).pop() ?? "",
-                                  owner_app: m.owner || null,
-                                  is_link: true,
-                                },
-                                reloadMoved,
-                              )
-                            }
-                          >
-                            {t("fa.restore")}
-                          </button>
-                        ) : (
-                          <button
-                            className="btn"
-                            onClick={() => forgetMovedItem(m.original).then(reloadMoved)}
-                          >
-                            {t("mv.forget")}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                <span className="hint">{t("devlog.hint")}</span>
               </div>
+              <label className="row" style={{ gap: 6 }}>
+                <input
+                  type="checkbox"
+                  checked={!!logInfo?.enabled}
+                  disabled={!isTauri}
+                  onChange={async (e) => {
+                    await setDevLog(e.target.checked);
+                    setLogInfo(await devLogInfo());
+                  }}
+                />
+                <span>{t("devlog.enable")}</span>
+              </label>
+              {logInfo?.file && (
+                <div className="row">
+                  <span className="path small" style={{ wordBreak: "break-all" }}>{logInfo.file}</span>
+                </div>
+              )}
+              <span style={{ display: "flex", gap: 6 }}>
+                <button
+                  className="btn"
+                  style={{ flex: 1 }}
+                  disabled={!isTauri}
+                  onClick={() => void openLogFolder()}
+                >
+                  {t("devlog.open")}
+                </button>
+                <button
+                  className="btn"
+                  style={{ flex: 1 }}
+                  disabled={!logInfo?.file}
+                  onClick={() => logInfo?.file && copyText(logInfo.file)}
+                >
+                  {t("devlog.copyPath")}
+                </button>
+              </span>
             </div>
           </div>
         </div>
@@ -334,6 +335,14 @@ export function Settings() {
               </div>
               <div className="row">
                 <span className="hint">{t("lookup.privacy")}</span>
+              </div>
+              <div className="row">
+                <span className="lbl">{t("lookup.inApp")}</span>
+                <input
+                  type="checkbox"
+                  checked={settings.webSearchInApp}
+                  onChange={(e) => update("webSearchInApp", e.target.checked)}
+                />
               </div>
               <div className="row">
                 <span className="lbl">{t("lookup.rules")}</span>

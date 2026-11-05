@@ -86,15 +86,6 @@ export function SafeCleanup() {
 
   return (
     <>
-      <div className="page-head">
-        <div>
-          <h1>{t("cleanup.title")}</h1>
-          <div className="sub">
-            {t("cleanup.statusLine")} · {fmtBytes(total)}
-          </div>
-        </div>
-      </div>
-
       {result && (
         <div className={result.errors.length ? "error-box" : "info-box"} style={{ marginBottom: 8 }}>
           {t("cleanup.done", {
@@ -151,11 +142,15 @@ export function SafeCleanup() {
               </p>
               <div style={{ maxHeight: 220, overflow: "auto" }}>
                 {confirm.map((f) => (
-                  <div key={f.path} className="small row" style={{ gap: 8 }}>
-                    <span className="mono" style={{ minWidth: 70, textAlign: "right" }}>
+                  <div
+                    key={f.path}
+                    className="small"
+                    style={{ display: "grid", gridTemplateColumns: "76px 1fr", gap: 10, padding: "1px 0" }}
+                  >
+                    <span className="mono" style={{ textAlign: "right" }}>
                       {fmtBytes(f.size_bytes)}
                     </span>
-                    <span className="path">{f.path}</span>
+                    <span className="path" style={{ wordBreak: "break-all" }}>{f.path}</span>
                   </div>
                 ))}
               </div>

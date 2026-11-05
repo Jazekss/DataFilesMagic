@@ -1,4 +1,7 @@
 pub mod classifier;
+#[macro_use]
+pub mod devlog;
+pub mod admin;
 mod commands;
 pub mod community;
 pub mod db;
@@ -54,6 +57,8 @@ pub fn run() {
             }
             let db = db::Db::open(&db_path)
                 .unwrap_or_else(|_| db::Db::open_in_memory().expect("in-memory db"));
+            let log_on = !matches!(db.get_setting("devLog").as_deref(), Some("0") | Some("false"));
+            devlog::init(&dir, log_on);
             app.manage(AppState::new(db, dir));
 
             // The treemap pop-out is created hidden at startup (from
@@ -136,6 +141,14 @@ pub fn run() {
             commands::discover_portables,
             commands::clear_sys_size_cache,
             commands::empty_green_folders,
+            commands::dev_log,
+            commands::dev_log_info,
+            commands::set_dev_log,
+            commands::open_log_folder,
+            admin::is_admin,
+            admin::restart_as_admin,
+            admin::open_registry_key,
+            admin::open_web_search,
             commands::online_identify,
         ])
         .run(tauri::generate_context!())

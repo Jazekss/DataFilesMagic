@@ -52,6 +52,8 @@ export interface DataTableProps<T> {
   emptyText?: string;
   maxHeight?: number | string;
   headExtra?: React.ReactNode;
+  /** Centered in the header bar (e.g. a search box). */
+  headCenter?: React.ReactNode;
   style?: React.CSSProperties;
   expandable?: boolean;
   tabs?: TabDef[];
@@ -82,6 +84,7 @@ export function DataTable<T>({
   emptyText,
   maxHeight,
   headExtra,
+  headCenter,
   style,
   expandable = true,
   tabs,
@@ -472,6 +475,8 @@ export function DataTable<T>({
         </span>
         {headExtra}
         <span className="spacer" />
+        {headCenter}
+        {headCenter && <span className="spacer" />}
         {expandable && (
           <button
             className="btn"

@@ -147,15 +147,19 @@ export function FolderBrowser({ root, onClose }: Props) {
                   >
                     {t("ctx.openFolder")}
                   </button>
-                  {c.is_dir && (
-                    <button
-                      className="btn"
-                      style={{ padding: "0 8px", fontSize: 11 }}
-                      onClick={() => load(c.path)}
-                    >
-                      ›
-                    </button>
-                  )}
+                  {/* Files get an invisible twin so all rows line up. */}
+                  <button
+                    className="btn"
+                    style={{
+                      padding: "0 8px",
+                      fontSize: 11,
+                      visibility: c.is_dir ? "visible" : "hidden",
+                    }}
+                    tabIndex={c.is_dir ? 0 : -1}
+                    onClick={() => c.is_dir && load(c.path)}
+                  >
+                    ›
+                  </button>
                 </div>
               );
             })}

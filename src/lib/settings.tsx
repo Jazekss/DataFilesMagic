@@ -6,7 +6,7 @@ import React, {
   useMemo,
   useState,
 } from "react";
-import { getSetting, setHour12, setSetting } from "./api";
+import { getSetting, setHour12, setSetting, setWebSearchInApp } from "./api";
 
 export interface Settings {
   language: string;
@@ -20,6 +20,8 @@ export interface Settings {
   useMockData: boolean;
   onlineLookup: boolean;
   showIcons: boolean;
+  /** Web searches open in a small window inside the app (else the browser). */
+  webSearchInApp: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -35,6 +37,7 @@ export const DEFAULT_SETTINGS: Settings = {
   // cleaned folder names are sent - see SAFETY_RULES.md).
   onlineLookup: true,
   showIcons: false,
+  webSearchInApp: true,
 };
 
 interface SettingsCtx {
@@ -58,6 +61,7 @@ const KEYS: (keyof Settings)[] = [
   "useMockData",
   "onlineLookup",
   "showIcons",
+  "webSearchInApp",
 ];
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
@@ -75,7 +79,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           k === "compact" ||
           k === "useMockData" ||
           k === "onlineLookup" ||
-          k === "showIcons"
+          k === "showIcons" ||
+          k === "webSearchInApp"
         ) {
           (loaded as Record<string, unknown>)[k] = v === "1" || v === "true";
         } else {
@@ -97,6 +102,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     },
     [],
   );
+
+  useEffect(() => {
+    setWebSearchInApp(settings.webSearchInApp);
+  }, [settings.webSearchInApp]);
 
   // Keep the shared date formatter in sync with the 12h/24h setting.
   useEffect(() => {

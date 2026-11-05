@@ -1,3 +1,4 @@
+import { SearchBox } from "../components/SearchBox";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -80,6 +81,13 @@ export function Scan() {
   const [report, setReport] = useState<ScanReport | null>(null);
   const [scope, setScope] = useState("all");
   const [view, setView] = useState<"flat" | "owner">("flat");
+  const [query, setQuery] = useState("");
+  const [onlyNew, setOnlyNew] = useState(false);
+  // Hidden files/folders are shown by default; the choice is remembered.
+  const [showHidden, setShowHidden] = useState(true);
+  useEffect(() => {
+    getSetting("scan.showHidden").then((v) => v === "0" && setShowHidden(false));
+  }, []);
   const [showSub, setShowSub] = useState(false);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   const [gctx, setGctx] = useState<CtxState | null>(null);
@@ -415,12 +423,56 @@ export function Scan() {
           ...targetTabs,
         ];
   const activeScope = scopeTabs.some((x) => x.id === scope) ? scope : "all";
-  const scopeRowsAll =
+  const scopeRowsScoped =
     activeScope === "all"
       ? (report?.folders ?? [])
       : (report?.folders ?? []).filter((f) =>
           f.path.toLowerCase().startsWith(scope.toLowerCase()),
         );
+  const newCount = scopeRowsScoped.filter((f) => f.is_new).length;
+  // Live search (name, path, owner) and the "new since last scan" filter.
+  const ql = query.trim().toLowerCase();
+  const hiddenCount = scopeRowsScoped.filter((f) => f.is_hidden).length;
+  const scopeRowsAll =
+    !ql && !onlyNew && showHidden
+      ? scopeRowsScoped
+      : scopeRowsScoped.filter(
+          (f) =>
+            (showHidden || !f.is_hidden) &&
+            (!onlyNew || f.is_new) &&
+            (!ql ||
+              f.name.toLowerCase().includes(ql) ||
+              f.path.toLowerCase().includes(ql) ||
+              (f.owner_app ?? "").toLowerCase().includes(ql) ||
+              (f.owner_vendor ?? "").toLowerCase().includes(ql)),
+        );
+  const searchBox = (
+    <SearchBox value={query} onChange={setQuery} placeholder={t("scan.searchPh")} />
+  );
+  const hiddenToggle =
+    hiddenCount > 0 ? (
+      <label className="row" style={{ gap: 4, fontWeight: 400 }} title={t("scan.showHiddenHint")}>
+        <input
+          type="checkbox"
+          checked={showHidden}
+          onChange={(e) => {
+            setShowHidden(e.target.checked);
+            setSetting("scan.showHidden", e.target.checked ? "1" : "0");
+          }}
+        />
+        <span>{t("scan.showHidden", { n: hiddenCount })}</span>
+      </label>
+    ) : null;
+  const newToggle =
+    newCount > 0 || onlyNew ? (
+      <button
+        className={"btn chip-toggle" + (onlyNew ? " on" : "")}
+        title={t("scan.onlyNewHint")}
+        onClick={() => setOnlyNew((v) => !v)}
+      >
+        {t("scan.onlyNew", { n: newCount })}
+      </button>
+    ) : null;
   // Tree: subfolders nest under their parent (collapsed by default);
   // vendor folders that were not listed get a synthesized group row.
   const tree = buildFolderTree(
@@ -899,12 +951,15 @@ export function Scan() {
         })}
           onRowDblClick={setDetail}
           rowClassName={(r) => (r.is_new ? "is-new" : undefined)}
+          headCenter={searchBox}
           headExtra={
             <>
               {subToggle}
               <button className="btn" onClick={() => setView("owner")}>
                 {t("scan.groupByOwner")}
               </button>
+              {newToggle}
+              {hiddenToggle}
             </>
           }
           style={{ flex: 1 }}
@@ -913,6 +968,10 @@ export function Scan() {
         <div className="panel" style={{ flex: 1, minHeight: 0 }}>
           <div className="panel-head">
             {t("scan.results")} ({scopeRows.length})
+            {newToggle}
+            {hiddenToggle}
+            <span className="spacer" />
+            {searchBox}
             <span className="spacer" />
             {subToggle}
             <button className="btn" onClick={() => setView("flat")}>

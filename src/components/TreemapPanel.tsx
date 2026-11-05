@@ -98,6 +98,36 @@ export function TreemapPanel({
 
   const focus = stack.length > 0 ? stack[stack.length - 1] : tree;
 
+  // One measurement has a node budget, so deep folders can arrive without
+  // their contents. Drilling into such a folder measures it on its own and
+  // grafts the result in - the blocks below never come up empty.
+  const grafting = useRef<string | null>(null);
+  useEffect(() => {
+    const f = focus;
+    if (!f || !f.is_dir || !f.path || f.size_bytes === 0 || loading) return;
+    const dirs = f.children.filter((c) => c.is_dir && c.size_bytes > 0);
+    const shallow =
+      f.children.length === 0 || (dirs.length > 0 && dirs.every((c) => c.children.length === 0));
+    if (!shallow || grafting.current === f.path) return;
+    grafting.current = f.path;
+    setLoading(true);
+    dirTree(f.path)
+      .then((sub) => {
+        if (sub && sub.children.length > 0) {
+          // Keep the parent's reference in sync, and hand the treemap a new
+          // object so its layout is recomputed.
+          f.children = sub.children;
+          const nf = { ...f };
+          setStack((st) =>
+            st.length > 0 && st[st.length - 1] === f ? [...st.slice(0, -1), nf] : st,
+          );
+          setTree((tr) => (tr === f ? nf : tr));
+        }
+      })
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, [focus, loading]);
+
   return (
     <div className="treemap-pane">
       <div className="tm-head">

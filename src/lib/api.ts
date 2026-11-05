@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./devlog";
 import type {
   CleanupReport,
   Leftover,
@@ -360,6 +360,31 @@ export async function openExternal(url: string): Promise<void> {
   window.open(url, "_blank", "noopener");
 }
 
+let webInApp = true;
+export function setWebSearchInApp(on: boolean) {
+  webInApp = on;
+}
+/**
+ * Manual web search: a small in-app window (no address bar, gone after a
+ * restart) or the default browser, depending on the setting.
+ */
+export async function webSearch(url: string, title?: string): Promise<void> {
+  if (isTauri && webInApp) return invoke("open_web_search", { url, title: title ?? null });
+  return openExternal(url);
+}
+
+/** Administrator mode (title bar shield). */
+export async function isAdmin(): Promise<boolean> {
+  return isTauri ? invoke("is_admin") : false;
+}
+export async function restartAsAdmin(): Promise<void> {
+  if (isTauri) return invoke("restart_as_admin");
+}
+/** Opens Registry Editor at `key` ("HKLM\SOFTWARE\..."). */
+export async function openRegistryKey(key: string): Promise<void> {
+  if (isTauri) return invoke("open_registry_key", { key });
+}
+
 export async function exportReport(
   format: "txt" | "json",
   path: string,
@@ -696,4 +721,21 @@ export async function discoverPortables(): Promise<PortableFound[]> {
 export async function onlineIdentify(names: string[]): Promise<OnlineHit[]> {
   if (!isTauri || names.length === 0) return [];
   return invoke("online_identify", { names });
+}
+
+/** Test log state: on/off and the current file path. */
+export interface DevLogInfo {
+  enabled: boolean;
+  file: string | null;
+  dir: string | null;
+}
+export async function devLogInfo(): Promise<DevLogInfo> {
+  if (!isTauri) return { enabled: false, file: null, dir: null };
+  return invoke("dev_log_info");
+}
+export async function setDevLog(enabled: boolean): Promise<void> {
+  if (isTauri) return invoke("set_dev_log", { enabled });
+}
+export async function openLogFolder(): Promise<void> {
+  if (isTauri) return invoke("open_log_folder");
 }

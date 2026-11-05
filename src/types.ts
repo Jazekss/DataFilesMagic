@@ -39,6 +39,8 @@ export interface FolderEntry {
   is_container?: boolean;
   /** Appeared since the previous scan of the same area. */
   is_new?: boolean;
+  /** Windows "hidden" attribute. */
+  is_hidden?: boolean;
 }
 
 export interface FileEntry {
@@ -53,6 +55,8 @@ export interface FileEntry {
   risk?: string;
   exists: boolean;
   last_verified_at: number;
+  /** Windows "hidden" attribute. */
+  is_hidden?: boolean;
 }
 
 export interface ScanReport {
@@ -143,6 +147,8 @@ export interface CleanupReport {
   elevated?: boolean;
   freed_bytes?: number;
   skipped_bytes?: number;
+  /** Safe Cleanup: what is left per folder: [path, files, bytes]. */
+  remaining?: [string, number, number][];
 }
 
 export interface RelinkItem {

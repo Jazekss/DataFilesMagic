@@ -7,7 +7,7 @@ the programs that use them. Built with Tauri 2, Rust, React and TypeScript.
 
 ![Data&Files Magic](docs/screenshot.png)
 
-[![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-%E2%98%95-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/jazeks)
+[![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-%E2%98%95-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/jazeknom)
 
 > **Nothing is deleted or moved without your confirmation.**
 > Protected system locations (RED) can never be touched.
@@ -132,7 +132,7 @@ section** - add yourself next to it in [CONTRIBUTORS.md](CONTRIBUTORS.md).
 The MIT license also requires keeping the copyright notice.
 
 If this project saves you some disk space, you can
-[buy me a coffee ☕](https://buymeacoffee.com/jazeks).
+[buy me a coffee ☕](https://buymeacoffee.com/jazeknom).
 
 ## License
 

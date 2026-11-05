@@ -14,6 +14,7 @@ import {
   openExternal,
   openPath,
   registerCustomApp,
+  webSearch,
   restoreMovedItem,
   setFolderOverride,
   setSetting,
@@ -126,7 +127,7 @@ export function folderActionItems(
   }
   items.push({
     label: t("fa.searchOnline"),
-    onClick: () => void openExternal(searchUrl(row.path)),
+    onClick: () => void webSearch(searchUrl(row.path), row.name),
   });
   if (row.owner_app && row.owner_source === "user_label") {
     const kind = row.detected_type === "game_data" ? "game" : "app";
@@ -153,6 +154,24 @@ export function folderActionItems(
 
 /* ------------------------------------------------------------------ */
 
+/**
+ * Readable name for package-style entries: Store apps whose display name
+ * could not be resolved come back as "11990MediaHub.SVGExplorer" or a bare
+ * GUID. GUIDs are dropped (null), "Vendor.Product" becomes "Product".
+ */
+export function friendlyAppName(name: string, kind?: string): string | null {
+  const n = name.trim();
+  if (!n) return null;
+  if (/^\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/i.test(n)) return null;
+  // Only package ids: Store entries or "<digits>Vendor.Product" (not "Node.js").
+  if ((kind === "store" || /^\d/.test(n)) && !/\s/.test(n) && /^[\w-]+(\.[\w-]+)+$/.test(n)) {
+    const last = n.split(".").pop() ?? n;
+    // "SVGExplorer" -> "SVG Explorer", "WhatsAppDesktop" -> "Whats App Desktop"
+    return last.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2");
+  }
+  return n;
+}
+
 function AssignModal({ req, onClose }: { req: AssignReq; onClose: () => void }) {
   const { t } = useI18n();
   const [apps, setApps] = useState<InstalledApp[]>([]);
@@ -167,30 +186,40 @@ function AssignModal({ req, onClose }: { req: AssignReq; onClose: () => void }) 
       listStoreApps().catch(() => []),
     ]).then(([a, g, s]) => {
       const seen = new Set<string>();
-      const all = [...a, ...g, ...s].filter((x) => {
-        const k = x.name.toLowerCase();
-        if (seen.has(k)) return false;
-        seen.add(k);
-        return true;
-      });
+      const all = [...a, ...g, ...s]
+        .map((x) => {
+          const name = friendlyAppName(x.name, x.kind);
+          return name && name !== x.name ? { ...x, name, raw_name: x.name } : name ? x : null;
+        })
+        .filter((x): x is InstalledApp & { raw_name?: string } => {
+          if (!x) return false;
+          const k = x.name.toLowerCase();
+          if (seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        });
       all.sort((x, y) => x.name.localeCompare(y.name));
       setApps(all);
     });
   }, []);
 
+  const isGame = (a: InstalledApp) => !!a.is_game || a.kind === "game";
   const list = useMemo(() => {
     const s = q.trim().toLowerCase();
-    if (!s) return apps;
-    return apps.filter(
+    // The kind picker also filters: Game shows games, Application the rest.
+    const byKind = apps.filter((a) => isGame(a) === (kind === "game"));
+    if (!s) return byKind;
+    return byKind.filter(
       (a) =>
         a.name.toLowerCase().includes(s) ||
-        (a.publisher ?? "").toLowerCase().includes(s),
+        (a.publisher ?? "").toLowerCase().includes(s) ||
+        (a.install_location ?? "").toLowerCase().includes(s),
     );
-  }, [apps, q]);
+  }, [apps, q, kind]);
 
   const pick = async (a: InstalledApp) => {
     setBusy(true);
-    const k = a.kind === "game" ? "game" : kind;
+    const k = isGame(a) ? "game" : kind;
     await setFolderOverride(req.row.path, a.name, k, "");
     setBusy(false);
     req.onDone?.();
@@ -199,7 +228,7 @@ function AssignModal({ req, onClose }: { req: AssignReq; onClose: () => void }) 
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal assign-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           {t("fa.assignTitle", { name: req.row.name })}
           <span className="spacer" />
@@ -233,14 +262,16 @@ function AssignModal({ req, onClose }: { req: AssignReq; onClose: () => void }) 
             {list.map((a) => (
               <div
                 key={a.name + (a.install_location ?? "")}
-                className="ad-row"
+                className="assign-row"
                 style={{ cursor: busy ? "wait" : "pointer" }}
+                title={[a.name, a.publisher, a.install_location, (a as { raw_name?: string }).raw_name]
+                  .filter(Boolean)
+                  .join("\n")}
                 onClick={() => !busy && void pick(a)}
               >
-                <span className="ad-name">
-                  <b>{a.name}</b>
-                </span>
-                <span className="ad-owner muted">{a.publisher ?? ""}</span>
+                <b className="ar-name">{a.name}</b>
+                <span className="ar-pub muted">{a.publisher ?? ""}</span>
+                <span className="ar-path muted">{a.install_location ?? ""}</span>
               </div>
             ))}
             {list.length === 0 && (

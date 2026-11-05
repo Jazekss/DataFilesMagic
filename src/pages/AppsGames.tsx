@@ -648,24 +648,9 @@ export function AppsGames() {
   };
 
   const newApps = (apps ?? []).filter((x) => x.is_new).length;
-  const summary = (newApps > 0 ? t("apps.newCount", { n: newApps }) + " · " : "") + t("apps.summary", {
-    installed: (apps ?? []).filter((x) => !(x.is_game && x.install_location)).length,
-    store: storeApps?.length ?? 0,
-    games: gameRows.length,
-    portable: portableRows.length + pgameRows.length,
-    leftovers: leftoverRows.length,
-  });
-
   return (
     <>
-      <div className="page-head">
-        <div>
-          <h1>{t("apps.title")}</h1>
-          <div className="sub">
-            {t("apps.subtitle")} · {summary}
-          </div>
-        </div>
-      </div>
+      {newApps > 0 && <div className="page-note">{t("apps.newCount", { n: newApps })}</div>}
 
       {tab === "installed" && (
         <TableShell

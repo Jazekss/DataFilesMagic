@@ -708,6 +708,7 @@ mod tests {
                 note: None,
                 exists: true,
                 last_verified_at: 0,
+                is_hidden: false,
                 first_seen_at: None,
 is_new: false,
                 created_at: 0,

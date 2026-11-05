@@ -226,13 +226,6 @@ export function DirTree() {
 
   return (
     <>
-      <div className="page-head">
-        <div>
-          <h1>{t("dtree.title")}</h1>
-          <div className="sub">{t("dtree.subtitle")}</div>
-        </div>
-      </div>
-
       <div className="filter-row">
         {drives.map((d) => (
           <button
