@@ -11,10 +11,20 @@ the programs that use them. Built with Tauri 2, Rust, React and TypeScript.
 
 ## Download
 
-Get the latest installer from the
-[Releases page](https://github.com/Jazekss/DataFilesMagic/releases/latest).
-Windows 10/11 (64-bit). The app tells you in its title bar when a new
-version is out.
+[![Download for Windows](https://img.shields.io/badge/Download-Windows%20installer-4d7cff?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Jazekss/DataFilesMagic/releases/latest)
+
+**How to install (Windows 10/11, 64-bit):**
+
+1. Open the [latest release](https://github.com/Jazekss/DataFilesMagic/releases/latest)
+   and under **Assets** click the file ending in **`_x64-setup.exe`**.
+2. Run the downloaded file. Windows may show *"Windows protected your PC"*
+   because the installer is not code-signed yet - click **More info →
+   Run anyway**.
+3. Follow the installer. Data&Files Magic appears in the Start menu.
+
+The app tells you in its title bar when a new version is out. This is an
+**alpha** version: it is safe (nothing is deleted or moved without your
+confirmation), but features still change.
 
 > **Nothing is deleted or moved without your confirmation.**
 > Protected system locations (RED) can never be touched.
