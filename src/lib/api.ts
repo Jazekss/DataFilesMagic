@@ -108,6 +108,47 @@ export async function getDashboard(): Promise<DashboardData> {
   return demoDashboard;
 }
 
+export interface FolderChange {
+  path: string;
+  name: string;
+  owner_app: string | null;
+  before: number;
+  after: number;
+  kind: "grew" | "shrank" | "new" | "removed";
+}
+
+export interface ScanChanges {
+  previous_at: number | null;
+  total_before: number;
+  total_after: number;
+  new_count: number;
+  new_bytes: number;
+  removed_count: number;
+  removed_bytes: number;
+  changes: FolderChange[];
+}
+
+/** What changed between the previous scan and the last one. */
+export async function getScanChanges(): Promise<ScanChanges> {
+  if (isTauri) return invoke("scan_changes");
+  const GB = 1024 ** 3;
+  return {
+    previous_at: Math.floor(Date.now() / 1000) - 86400 * 3,
+    total_before: 412 * GB,
+    total_after: 415.6 * GB,
+    new_count: 4,
+    new_bytes: 6.1 * GB,
+    removed_count: 1,
+    removed_bytes: 2.4 * GB,
+    changes: [
+      { path: "C:\\Users\\me\\AppData\\Local\\Steam\\htmlcache", name: "htmlcache", owner_app: "Steam", before: 0.4 * GB, after: 3.9 * GB, kind: "grew" },
+      { path: "C:\\Users\\me\\Downloads\\iso", name: "iso", owner_app: null, before: 0, after: 4.2 * GB, kind: "new" },
+      { path: "C:\\Users\\me\\AppData\\Local\\Temp", name: "Temp", owner_app: null, before: 3.1 * GB, after: 0.6 * GB, kind: "shrank" },
+      { path: "C:\\Games\\OldGame", name: "OldGame", owner_app: "OldGame", before: 2.4 * GB, after: 0, kind: "removed" },
+    ],
+  };
+}
+
 export async function listInstalledApps(): Promise<InstalledApp[]> {
   if (isTauri) return invoke("list_installed_apps");
   return demoApps;

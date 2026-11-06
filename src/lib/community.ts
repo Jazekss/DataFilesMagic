@@ -89,13 +89,38 @@ export interface UpdateInfo {
   url: string;
 }
 
-/** "0.10.1" > "0.9.3"; a leading "v" is ignored. */
+/**
+ * Semantic-version compare: "0.10.1" > "0.9.3", "1.0.0" > "1.0.0-beta" >
+ * "1.0.0-alpha.2" > "1.0.0-alpha". A leading "v" is ignored.
+ */
 export function isNewer(latest: string, current: string): boolean {
-  const p = (v: string) => v.replace(/^v/i, "").split(/[.-]/).map((x) => parseInt(x, 10) || 0);
-  const a = p(latest);
-  const b = p(current);
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+  const split = (v: string) => {
+    const s = v.trim().replace(/^v/i, "").split("+")[0];
+    const dash = s.indexOf("-");
+    const core = (dash < 0 ? s : s.slice(0, dash)).split(".").map((x) => parseInt(x, 10) || 0);
+    const pre = dash < 0 ? [] : s.slice(dash + 1).split(".");
+    return { core, pre };
+  };
+  const a = split(latest);
+  const b = split(current);
+  for (let i = 0; i < Math.max(a.core.length, b.core.length, 3); i++) {
+    const x = a.core[i] ?? 0;
+    const y = b.core[i] ?? 0;
+    if (x !== y) return x > y;
+  }
+  // Same core: a final release beats any pre-release of it.
+  if (!a.pre.length || !b.pre.length) return !a.pre.length && b.pre.length > 0;
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
+    const x = a.pre[i];
+    const y = b.pre[i];
+    if (x === undefined) return false; // "alpha" < "alpha.1"
+    if (y === undefined) return true;
+    if (x === y) continue;
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    if (nx && ny) return Number(x) > Number(y);
+    if (nx !== ny) return !nx; // numeric identifiers sort lower
+    return x > y; // alpha < beta < rc
   }
   return false;
 }

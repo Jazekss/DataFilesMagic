@@ -8,6 +8,8 @@ use crate::types::{
     ColumnPref, CustomLang, DashboardData, DriveInfo, InstalledApp, PlatformInfo, ScanProgress,
     ScanReport, ScanTarget,
 };
+use crate::types::FolderEntry;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -539,6 +541,120 @@ pub fn get_dashboard(state: State<AppState>) -> DashboardData {
         data.top_files = r.files.iter().take(50).cloned().collect();
     }
     data
+}
+
+/// One folder whose size changed between the previous and the last scan.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct FolderChange {
+    pub path: String,
+    pub name: String,
+    pub owner_app: Option<String>,
+    pub before: u64,
+    pub after: u64,
+    /// "grew" | "shrank" | "new" | "removed"
+    pub kind: &'static str,
+}
+
+#[derive(Debug, Clone, serde::Serialize, Default)]
+pub struct ScanChanges {
+    /// Finish time of the scan compared against (None = no earlier scan).
+    pub previous_at: Option<i64>,
+    /// Totals over the areas both scans covered.
+    pub total_before: u64,
+    pub total_after: u64,
+    pub new_count: u64,
+    pub new_bytes: u64,
+    pub removed_count: u64,
+    pub removed_bytes: u64,
+    /// Biggest changes first.
+    pub changes: Vec<FolderChange>,
+}
+
+/// Compares the last scan with the one before it. Only folders under
+/// targets both scans covered are compared, so scanning D: once and C:
+/// the next time never shows all of C: as "new".
+#[tauri::command]
+pub fn scan_changes(state: State<AppState>) -> ScanChanges {
+    let mut out = ScanChanges::default();
+    let Some(last) = last_report(&state) else {
+        return out;
+    };
+    let Some((prev_at, prev_targets, prev_folders)) = state.db.load_previous_report(&last.scan_id)
+    else {
+        return out;
+    };
+    out.previous_at = Some(prev_at);
+    let norm = |p: &str| p.trim_end_matches(['\\', '/']).to_lowercase();
+    let prev_t: Vec<String> = prev_targets.iter().map(|t| norm(t)).collect();
+    let common: Vec<String> = last
+        .targets
+        .iter()
+        .map(|t| norm(t))
+        .filter(|t| prev_t.contains(t))
+        .collect();
+    let covered = |p: &str| {
+        let lp = norm(p);
+        common
+            .iter()
+            .any(|t| lp == *t || lp.starts_with(&format!("{}\\", t)))
+    };
+    let leaf = |f: &FolderEntry| !f.is_container && !f.is_link && covered(&f.path);
+
+    let before: HashMap<String, &FolderEntry> = prev_folders
+        .iter()
+        .filter(|f| leaf(f))
+        .map(|f| (norm(&f.path), f))
+        .collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    for f in last.folders.iter().filter(|f| leaf(f)) {
+        let k = norm(&f.path);
+        out.total_after += f.size_bytes;
+        let (b, kind) = match before.get(&k) {
+            Some(p) => {
+                seen.insert(k);
+                out.total_before += p.size_bytes;
+                let kind = if f.size_bytes > p.size_bytes { "grew" } else { "shrank" };
+                (p.size_bytes, kind)
+            }
+            None => {
+                out.new_count += 1;
+                out.new_bytes += f.size_bytes;
+                (0, "new")
+            }
+        };
+        if b != f.size_bytes {
+            out.changes.push(FolderChange {
+                path: f.path.clone(),
+                name: f.name.clone(),
+                owner_app: f.owner_app.clone(),
+                before: b,
+                after: f.size_bytes,
+                kind,
+            });
+        }
+    }
+    for (k, p) in &before {
+        if seen.contains(k) {
+            continue;
+        }
+        out.total_before += p.size_bytes;
+        out.removed_count += 1;
+        out.removed_bytes += p.size_bytes;
+        out.changes.push(FolderChange {
+            path: p.path.clone(),
+            name: p.name.clone(),
+            owner_app: p.owner_app.clone(),
+            before: p.size_bytes,
+            after: 0,
+            kind: "removed",
+        });
+    }
+    out.changes
+        .sort_by_key(|c| std::cmp::Reverse(c.after.abs_diff(c.before)));
+    // Ignore noise: a few MB of log growth is not worth a row.
+    out.changes.retain(|c| c.after.abs_diff(c.before) >= 10 * 1024 * 1024);
+    out.changes.truncate(40);
+    out
 }
 
 pub(crate) fn app_key(a: &InstalledApp) -> String {

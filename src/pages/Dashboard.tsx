@@ -1,13 +1,17 @@
 import { useEffect, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
-import type { DashboardData, PageId, ScanReport } from "../types";
+import type { DashboardData, FolderEntry, PageId, ScanReport } from "../types";
 import {
   exportReport,
   fmtBytes,
   fmtDate,
   getDashboard,
   getLastReport,
+  getScanChanges,
   getSetting,
+  listMovedItems,
+  type MovedItem,
+  type ScanChanges,
   isStructuralFolder,
   isTauri,
   setSetting,
@@ -17,6 +21,7 @@ import { useSettings } from "../lib/settings";
 
 import { TableShell } from "../components/TableShell";
 import {
+  entryStatus,
   fileColumns,
   fileContextMenu,
   folderColumns,
@@ -63,6 +68,42 @@ function scopeMatches(path: string, scope: string): boolean {
   }
 }
 
+/** Overview categories, in display order. */
+const CATS = ["apps", "games", "saves", "cache", "personal", "system", "unknown", "other"] as const;
+type Cat = (typeof CATS)[number];
+
+function categoryOf(f: FolderEntry): Cat {
+  switch (entryStatus(f)) {
+    case "active_app_data":
+    case "portable_app":
+      return "apps";
+    case "active_game_data":
+    case "portable_game":
+      return "games";
+    case "save_data":
+      return "saves";
+    case "cache":
+      return "cache";
+    case "user_data":
+      return "personal";
+    case "protected":
+      return "system";
+    case "unknown":
+      return "unknown";
+    default:
+      return "other";
+  }
+}
+
+/** Real folders only - containers repeat their children's bytes, links
+ *  point at data that lives on another drive. */
+const isLeaf = (f: FolderEntry) => !f.is_container && !f.is_link && f.exists !== false;
+
+function signedBytes(n: number): string {
+  if (n === 0) return "0 B";
+  return (n > 0 ? "+" : "−") + fmtBytes(Math.abs(n));
+}
+
 export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
   const { t } = useI18n();
   const { settings } = useSettings();
@@ -73,6 +114,10 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
   const [minSize, setMinSize] = useState(0);
   const [scope, setScopeState] = useState("all");
   const [showStructural, setShowStructural] = useState(false);
+  const [hideMoved, setHideMoved] = useState(false);
+  const [cat, setCat] = useState<Cat | null>(null);
+  const [changes, setChanges] = useState<ScanChanges | null>(null);
+  const [moved, setMoved] = useState<MovedItem[]>([]);
 
   const setLocalScope = (v: string) => {
     setScopeState(v);
@@ -80,10 +125,19 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
     window.dispatchEvent(new CustomEvent("dfm:scope", { detail: v }));
   };
 
-  const saveFilters = (patch: Partial<{ ms: number; sc: string; tb: string; st: boolean }>) => {
+  const saveFilters = (
+    patch: Partial<{ ms: number; sc: string; tb: string; st: boolean; hm: boolean }>,
+  ) => {
     setSetting(
       "dash.filters",
-      JSON.stringify({ ms: minSize, sc: scope, tb: tab, st: showStructural, ...patch }),
+      JSON.stringify({
+        ms: minSize,
+        sc: scope,
+        tb: tab,
+        st: showStructural,
+        hm: hideMoved,
+        ...patch,
+      }),
     );
   };
 
@@ -91,6 +145,12 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
     let live = true;
     getDashboard().then((d) => live && setData(d));
     getLastReport().then((r) => live && setReport(r));
+    getScanChanges()
+      .then((c) => live && setChanges(c))
+      .catch(() => {});
+    listMovedItems()
+      .then((m) => live && setMoved(m))
+      .catch(() => {});
     getSetting("dash.filters").then((v) => {
       if (!live || !v) return;
       try {
@@ -101,6 +161,7 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
         if (f.sc) setLocalScope(f.sc);
         if (f.tb) setTab(f.tb);
         if (typeof f.st === "boolean") setShowStructural(f.st);
+        if (typeof f.hm === "boolean") setHideMoved(f.hm);
       } catch { /* ignore */ }
     });
     // A drive click in the top strip stores the scope here.
@@ -128,7 +189,7 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
     window.addEventListener("dfm:scope", h);
     return () => window.removeEventListener("dfm:scope", h);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [minSize, scope, tab, showStructural]);
+  }, [minSize, scope, tab, showStructural, hideMoved]);
 
   const doExport = async (format: "txt" | "json") => {
     const path = await save({
@@ -166,13 +227,42 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
   // Largest-folders hides structural containers (AppData, Program Files,
   // drive roots...) - the children of those are what actually matter.
   const targets = report?.targets ?? [];
-  const folderRows = (data?.top_folders ?? []).filter(
+  // A picked category lists every matching folder of the report, not
+  // only the 50 largest overall.
+  const folderSource = cat
+    ? (report?.folders ?? [])
+        .filter((f) => isLeaf(f) && categoryOf(f) === cat)
+        .sort((a, b) => b.size_bytes - a.size_bytes)
+    : (data?.top_folders ?? []);
+  const folderRows = folderSource.filter(
     (f) =>
       f.exists !== false &&
       (showStructural || !isStructuralFolder(f.path, targets)) &&
+      !(hideMoved && f.is_link) &&
       f.size_bytes >= minSize &&
       scopeMatches(f.path, scope),
   );
+
+  // Space by category, within the current scope.
+  const leaves = (report?.folders ?? []).filter(
+    (f) => isLeaf(f) && scopeMatches(f.path, scope),
+  );
+  const catTotals = CATS.map((c) => {
+    const rows = leaves.filter((f) => categoryOf(f) === c);
+    return { id: c, bytes: rows.reduce((s, f) => s + f.size_bytes, 0), count: rows.length };
+  })
+    .filter((c) => c.count > 0)
+    .sort((a, b) => b.bytes - a.bytes);
+  const scannedBytes = catTotals.reduce((s, c) => s + c.bytes, 0);
+  const maxCat = Math.max(1, ...catTotals.map((c) => c.bytes));
+  const pct = (b: number) => (scannedBytes ? Math.round((b / scannedBytes) * 100) : 0);
+
+  const delta = changes?.previous_at ? changes.total_after - changes.total_before : null;
+  const movedBytes = moved.reduce((s, m) => s + m.size_bytes, 0);
+  const movedBroken = moved.filter((m) => !m.ok).length;
+  const changeRows = (changes?.changes ?? [])
+    .filter((c) => scopeMatches(c.path, scope))
+    .slice(0, 12);
   const fileRows = (data?.top_files ?? []).filter(
     (f) =>
       f.exists !== false &&
@@ -285,6 +375,22 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
         />
         {t("dash.showStructural")}
       </label>
+      <label className="check" style={{ gap: 4 }} title={t("dash.hideMovedHint")}>
+        <input
+          type="checkbox"
+          checked={hideMoved}
+          onChange={(e) => {
+            setHideMoved(e.target.checked);
+            saveFilters({ hm: e.target.checked });
+          }}
+        />
+        {t("dash.hideMoved")}
+      </label>
+      {cat && (
+        <button className="btn" onClick={() => setCat(null)} title={t("common.clear")}>
+          {t(`dash.cat.${cat}`)} ✕
+        </button>
+      )}
     </span>
   );
 
@@ -312,28 +418,63 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
         </div>
       </div>
 
-      <div className="cards">
+      <div className="cards dash-cards">
         <div className="card">
+          <div className="c-label">{t("dash.scanned")}</div>
+          <div className="c-value">{fmtBytes(scannedBytes)}</div>
+          <div className="c-sub">
+            {t("dash.scannedSub", {
+              folders: (data?.total_folders ?? 0).toLocaleString(),
+              files: (data?.total_files ?? 0).toLocaleString(),
+            })}
+          </div>
+        </div>
+        <div className="card">
+          <div className="c-label">{t("dash.change")}</div>
+          <div className="c-value">
+            {delta == null ? (
+              "-"
+            ) : (
+              <>
+                <span className={"delta-mark " + (delta > 0 ? "up" : delta < 0 ? "down" : "")}>
+                  {delta > 0 ? "▲" : delta < 0 ? "▼" : "•"}
+                </span>{" "}
+                {signedBytes(delta)}
+              </>
+            )}
+          </div>
+          <div className="c-sub">
+            {changes?.previous_at
+              ? t("dash.changeSince", { date: fmtDate(changes.previous_at) })
+              : t("dash.changeNone")}
+          </div>
+        </div>
+        <button className="card clickable" onClick={() => navigate("cleanup")}>
           <div className="c-label">{t("dashboard.safeToClean")}</div>
           <div className="c-value green">{fmtBytes(data?.green_bytes ?? 0)}</div>
           <div className="c-sub">
             {t("risk.green")} · {data?.green_count ?? 0}
           </div>
-        </div>
-        <div className="card">
+        </button>
+        <button className="card clickable" onClick={() => navigate("unknown")}>
           <div className="c-label">{t("dashboard.needsReview")}</div>
           <div className="c-value yellow">{fmtBytes(data?.yellow_bytes ?? 0)}</div>
           <div className="c-sub">
             {t("risk.yellow")} · {data?.yellow_count ?? 0}
           </div>
-        </div>
-        <div className="card">
-          <div className="c-label">{t("dashboard.protected")}</div>
-          <div className="c-value red">{fmtBytes(data?.red_bytes ?? 0)}</div>
-          <div className="c-sub">
-            {t("risk.red")} · {data?.red_count ?? 0}
+        </button>
+        <button className="card clickable" onClick={() => navigate("settings")}>
+          <div className="c-label">{t("dash.moved")}</div>
+          <div className="c-value">
+            <span className="link-badge">⇢</span> {fmtBytes(movedBytes)}
           </div>
-        </div>
+          <div className="c-sub">
+            {t("dash.movedSub", { n: moved.length })}
+            {movedBroken > 0 && (
+              <span className="sev-red"> · {t("mv.groupBroken", { n: movedBroken })}</span>
+            )}
+          </div>
+        </button>
         <div className="card">
           <div className="c-label">{t("dashboard.lastScan")}</div>
           <div className="c-value" style={{ fontSize: 13 }}>
@@ -348,6 +489,86 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
           </div>
         </div>
       </div>
+
+      {report && (
+        <div className="dash-panels">
+          <div className="dash-panel">
+            <div className="dp-head">
+              <span className="dp-title">{t("dash.byCategory")}</span>
+              <span className="muted">{t("dash.byCategoryHint")}</span>
+            </div>
+            <div className="dp-body">
+              {catTotals.map((c) => (
+                <button
+                  key={c.id}
+                  className={"cat-row" + (cat === c.id ? " active" : "")}
+                  title={t("dash.catTip", {
+                    name: t(`dash.cat.${c.id}`),
+                    size: fmtBytes(c.bytes),
+                    n: c.count,
+                    pct: pct(c.bytes),
+                  })}
+                  onClick={() => {
+                    const next = cat === c.id ? null : c.id;
+                    setCat(next);
+                    if (next) {
+                      setTab("folders");
+                      saveFilters({ tb: "folders" });
+                    }
+                  }}
+                >
+                  <span className="cat-name">{t(`dash.cat.${c.id}`)}</span>
+                  <span className="cat-bar">
+                    <span style={{ width: `${Math.max(1.5, (c.bytes / maxCat) * 100)}%` }} />
+                  </span>
+                  <span className="cat-val mono">{fmtBytes(c.bytes)}</span>
+                  <span className="cat-pct muted mono">{pct(c.bytes)}%</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="dash-panel">
+            <div className="dp-head">
+              <span className="dp-title">{t("dash.changes")}</span>
+              {changes?.previous_at ? (
+                <span className="muted">
+                  {t("dash.changesSummary", {
+                    nn: changes.new_count,
+                    ns: fmtBytes(changes.new_bytes),
+                    rn: changes.removed_count,
+                    rs: fmtBytes(changes.removed_bytes),
+                  })}
+                </span>
+              ) : null}
+            </div>
+            <div className="dp-body">
+              {!changes?.previous_at ? (
+                <div className="muted dp-empty">{t("dash.changeNone")}</div>
+              ) : changeRows.length === 0 ? (
+                <div className="muted dp-empty">{t("dash.noChanges")}</div>
+              ) : (
+                changeRows.map((c) => (
+                  <div
+                    key={c.path + c.kind}
+                    className="chg-row"
+                    title={`${c.path}\n${fmtBytes(c.before)} → ${fmtBytes(c.after)}`}
+                  >
+                    <span className={"delta-mark " + (c.after > c.before ? "up" : "down")}>
+                      {c.after > c.before ? "▲" : "▼"}
+                    </span>
+                    <span className="chg-name">
+                      {c.name}
+                      {c.owner_app && <span className="muted"> · {c.owner_app}</span>}
+                    </span>
+                    <span className={"chg-kind k-" + c.kind}>{t(`dash.kind.${c.kind}`)}</span>
+                    <span className="chg-val mono">{signedBytes(c.after - c.before)}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {exportMsg && <div className="banner">{exportMsg}</div>}
 

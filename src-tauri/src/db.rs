@@ -378,6 +378,35 @@ impl Db {
         );
     }
 
+    /// The newest finished report before `scan_id`: (finished_at, targets,
+    /// folders). Used to show what changed since the previous scan.
+    pub fn load_previous_report(
+        &self,
+        scan_id: &str,
+    ) -> Option<(i64, Vec<String>, Vec<crate::types::FolderEntry>)> {
+        let conn = self.conn.lock();
+        let row = conn
+            .query_row(
+                "SELECT finished_at, targets_json, folders_json FROM scan_reports
+                 WHERE scan_id <> ?1 AND cancelled = 0
+                   AND finished_at <= (SELECT COALESCE(MAX(finished_at), 0)
+                                       FROM scan_reports WHERE scan_id = ?1)
+                 ORDER BY finished_at DESC LIMIT 1",
+                params![scan_id],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .ok()?;
+        let targets = serde_json::from_str(&row.1).unwrap_or_default();
+        let folders = serde_json::from_str(&row.2).unwrap_or_default();
+        Some((row.0, targets, folders))
+    }
+
     /// Most recent persisted report, or None when the database has none.
     pub fn load_last_report(&self) -> Option<ScanReport> {
         let conn = self.conn.lock();

@@ -1,6 +1,6 @@
 [package]
 name = "datafiles-magic"
-version = "0.2.0"
+version = "1.0.0-alpha"
 description = "Data&Files Magic - safe disk and app data manager"
 authors = ["Jazeks"]
 license = "MIT"

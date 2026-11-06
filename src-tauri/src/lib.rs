@@ -97,6 +97,7 @@ pub fn run() {
             commands::get_scan_status,
             commands::get_last_report,
             commands::get_dashboard,
+            commands::scan_changes,
             commands::list_installed_apps,
             commands::get_app_relations,
             commands::list_registry_orphans,
