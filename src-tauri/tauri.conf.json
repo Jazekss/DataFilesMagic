@@ -42,13 +42,37 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "publisher": "JKapps",
+    "copyright": "© 2026 Jazeks (JKapps). MIT License.",
+    "shortDescription": "Safe disk & app data manager for Windows",
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "startMenuFolder": "JKapps",
+        "languages": [
+          "English",
+          "Latvian",
+          "Russian",
+          "German",
+          "Polish",
+          "Ukrainian",
+          "Lithuanian",
+          "Estonian",
+          "Swedish",
+          "Norwegian"
+        ],
+        "displayLanguageSelector": false
+      }
+    }
   }
 }
