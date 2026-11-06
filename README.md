@@ -9,6 +9,13 @@ the programs that use them. Built with Tauri 2, Rust, React and TypeScript.
 
 [![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-%E2%98%95-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/jazeknom)
 
+## Download
+
+Get the latest installer from the
+[Releases page](https://github.com/Jazekss/DataFilesMagic/releases/latest).
+Windows 10/11 (64-bit). The app tells you in its title bar when a new
+version is out.
+
 > **Nothing is deleted or moved without your confirmation.**
 > Protected system locations (RED) can never be touched.
 
@@ -40,7 +47,9 @@ the programs that use them. Built with Tauri 2, Rust, React and TypeScript.
   verified, and replaced by a directory junction, so the program keeps
   working. Every move is listed in Settings and can be moved back.
 - Exports reports as TXT or JSON.
-- English / Latvian / Russian UI, dark & light themes, accent colors.
+- 11 languages: English, Latvian, Latgalian, Lithuanian, Estonian, Polish,
+  German, Swedish, Norwegian, Ukrainian, Russian - plus community packs.
+- Dark & light themes, accent colors.
 - Resizable, hideable table columns that persist across restarts (SQLite).
 
 ## How "Move to other drive" works
@@ -66,7 +75,7 @@ folder will not find their data until the drive is back.
 
 ## Safety rules
 
-See [SAFETY_RULES.md](SAFETY_RULES.md).
+See [SAFETY_RULES.md](SAFETY_RULES.md). Plans: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Development setup
 
@@ -99,9 +108,11 @@ registry, never delete anything and never use the network.
 
 ```
 src/            React + TypeScript frontend
-  locales/      en / lv / ru translations
+  locales/      bundled translations (en.json is the source)
   lib/lookup/   lookup provider architecture
-rules/          community folder list (folders.json) - PRs welcome
+rules/          community folder list + publisher list - PRs welcome
+langs/          downloadable community language packs
+docs/           roadmap, spec, release steps
 src-tauri/      Rust backend
   src/platform/ windows.rs / linux.rs / mock.rs abstraction
   src/mover.rs  move-to-drive + junction (rollback-safe)

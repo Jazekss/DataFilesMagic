@@ -1,6 +1,9 @@
 # Adding a translation
 
-The UI is fully localized. Built-in languages: English, Latvian, Russian.
+The UI is fully localized. Built-in languages: English, Latvian, Latgalian,
+Lithuanian, Estonian, Polish, German, Swedish, Norwegian (bokmål),
+Ukrainian, Russian. Corrections by native speakers are very welcome -
+especially Latgalian, which is a first draft.
 
 ## The easy way (no build needed)
 

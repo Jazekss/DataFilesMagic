@@ -35,3 +35,6 @@ src-tauri/gen
 # Local backups
 _backup_*.zip
 *.dfm-moving
+
+# Personal test checklist (local only)
+docs/TESTING.md

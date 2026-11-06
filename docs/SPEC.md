@@ -5,7 +5,7 @@
 Data&Files Magic is a **safe Windows system, application and game-data
 manager**. The long-term direction includes management features — cleanup,
 save backups, folder moves with junctions, uninstall-leftovers handling and
-install snapshots (see ROADMAP.md) — always behind strict confirmation and
+install snapshots (see [ROADMAP.md](ROADMAP.md)) — always behind strict confirmation and
 undo information.
 
 v0.1 is **analysis only**: no deleting, moving, registry edits, junctions,

@@ -1,18 +1,42 @@
 import React, { createContext, useCallback, useContext, useMemo } from "react";
 import en from "../locales/en.json";
 import lv from "../locales/lv.json";
+import ltg from "../locales/ltg.json";
+import lt from "../locales/lt.json";
+import et from "../locales/et.json";
+import pl from "../locales/pl.json";
+import de from "../locales/de.json";
+import sv from "../locales/sv.json";
+import nb from "../locales/nb.json";
+import uk from "../locales/uk.json";
 import ru from "../locales/ru.json";
 
-export type Lang = "en" | "lv" | "ru";
+export type Lang = "en" | "lv" | "ltg" | "lt" | "et" | "pl" | "de" | "sv" | "nb" | "uk" | "ru";
 export const LANGS: { id: Lang; label: string }[] = [
   { id: "en", label: "English" },
   { id: "lv", label: "Latviešu" },
+  { id: "ltg", label: "Latgalīšu" },
+  { id: "lt", label: "Lietuvių" },
+  { id: "et", label: "Eesti" },
+  { id: "pl", label: "Polski" },
+  { id: "de", label: "Deutsch" },
+  { id: "sv", label: "Svenska" },
+  { id: "nb", label: "Norsk bokmål" },
+  { id: "uk", label: "Українська" },
   { id: "ru", label: "Русский" },
 ];
 
 const MESSAGES: Record<Lang, Record<string, string>> = {
   en: en as Record<string, string>,
   lv: lv as Record<string, string>,
+  ltg: ltg as Record<string, string>,
+  lt: lt as Record<string, string>,
+  et: et as Record<string, string>,
+  pl: pl as Record<string, string>,
+  de: de as Record<string, string>,
+  sv: sv as Record<string, string>,
+  nb: nb as Record<string, string>,
+  uk: uk as Record<string, string>,
   ru: ru as Record<string, string>,
 };
 
@@ -92,7 +116,7 @@ export function useI18n(): I18nCtx {
 
 /** Builtin language check (custom packs use "file:<id>" and pass too). */
 export function isLang(v: string | null | undefined): v is Lang {
-  return v === "en" || v === "lv" || v === "ru";
+  return !!v && Object.prototype.hasOwnProperty.call(MESSAGES, v);
 }
 
 // Dev only: when a locale file (or this module) changes, hot-swapping would
