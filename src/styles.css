@@ -1518,7 +1518,6 @@ a { color: var(--accent); }
 .sync-msg { min-height: 18px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sync-msg.is-err { color: var(--danger, #e5534b); }
 .tab-hits { color: var(--accent); font-weight: 700; }
-.row-check { margin: 0 6px 0 0; vertical-align: middle; cursor: pointer; accent-color: var(--accent); }
 .tree-count { margin-left: 6px; font-size: 10px; opacity: .6; border: 1px solid rgba(127,127,127,.35); border-radius: 8px; padding: 0 5px; }
 
 /* scan targets: drives | folders | custom, 3 items per column */

@@ -13,7 +13,7 @@
 - [x] ✅ "Who owns…" logs: kolonnas, filtrs Application/Game, īpašnieka piešķiršana.
 - [x] ✅ "Run scan" atver Scan lapu.
 - [x] ✅ Export TXT un JSON.
-- [ ] 🔧 Kolonnā Name vairs nav lielas atkāpes. Bultiņas vieta parādās tikai tad, ja kādai rindai ir apakšrindas.
+- [x] ✅ Kolonnā Name nav lielas atkāpes.
 
 ## 2. Scan
 - [x] ✅ Mērķu izvēle saglabājas.
@@ -25,23 +25,15 @@
 - [x] ✅ Slēptās mapes: atzīme *slēpta* un izvēles rūtiņa "Slēptās (n)".
 - [x] ✅ `$…` mapes diska saknē ir **RED / Windows**.
 - [x] ✅ Group by Owner, konteksta izvēlne, Browse content.
-- [ ] 🔧 Meklējot cilnēs redzams arī atrasto skaits: **1072 (65)**, atrastais ir treknrakstā.
-- [ ] 🔧 **Vairāku rindu atzīmēšana** (arī AppData un Large Files):
-  - klikšķis uz rindas atzīmē to, un pie Name parādās izvēles rūtiņas;
-  - Ctrl+klikšķis vai rūtiņa pievieno vai noņem rindu, Shift+klikšķis atzīmē diapazonu;
-  - labais klikšķis uz atzīmētajām rindām: Kopēt ceļus, Ignorēt (Scan, AppData), Noņemt atlasi.
+- [x] ✅ Meklējot cilnēs redzams arī atrasto skaits: **1072 (65)**.
+- [x] ✅ Vairāku rindu darbības ar labo klikšķi: Kopēt ceļus, Ignorēt, Noņemt atlasi.
+- [ ] 🔧 Atzīmēšana bez izvēles rūtiņām (tās pārbīdīja rindas): klikšķis atzīmē, Ctrl+klikšķis pievieno vai noņem, Shift+klikšķis atzīmē diapazonu.
 
 ## 3. Apps & Games
 - [x] ✅ Filtri, F5 atgriež pēdējā lapā, reģistra darbības, cilnes, kolonnas.
 - [x] ✅ Installed un Games rāda izmērus.
-- [ ] 🔧 **Windows Apps**:
-  - rāda izdevēju (no pakotnes sertifikāta, piem. "Microsoft Corporation");
-  - kārtošana pēc kolonnām strādā. Iemesls bija vienādi nosaukumi (x64 un x86 pakotnes), kas sajauca rindas;
-  - izmēri tiek mērīti fonā, tāpat kā citur.
-- [ ] 🔧🔁 **Games**:
-  - viena spēle ir viena rinda: `D:\Games\Stray` un `D:\Games\Stray\` vairs nav divreiz;
-  - spēles apakšmapes (Witcher 3 `content`, `dlc`, `bin`…) vairs nav atsevišķas spēles;
-  - `C:\Games` un `D:\Games` vairs nav spēles. Tava ieraksta `C:\Games` nosaukums "Games" deva īpašnieku visam, kas atrodas jebkurā mapē "Games". Tagad bibliotēkas mapes (ar vispārīgu nosaukumu vai ar citām spēlēm iekšā) nevienam īpašnieku nedod.
+- [x] ✅ Windows Apps: izmēri, kārtošana, izdevējs (dažām pakotnēm to nav).
+- [x] ✅ **Games**: tikai pašu spēļu mapes.
 - [x] ✅ Atinstalēšana: atteicoties no admin tiesībām, rāda "administrator permission was not granted".
 - [ ] 🟡 Instalētajā versijā: "Palaist kā admin" un "Vienmēr palaist kā administrators" (dev režīmā nestrādā).
 
@@ -59,16 +51,16 @@
 
 ## 8. DirTree
 - [x] ✅ Ligzdoti bloki, WizTree krāsas, vairāk detaļu.
-- [ ] 🔧 Lielas mapes vairs nepaliek tukšas (piem. AppData 49 GB). Agrāk detaļu limitu iztērēja mapes, kas tika apstaigātas pirmās (`.cargo`, `.codeium`…). Tagad vispirms izmēra visu, un tad patur 60 000 lielākos blokus, lai kur tie atrastos. Sīkumi apvienoti vienā blokā "… +N".
+- [x] ✅ Lielas mapes vairs nepaliek tukšas (piem. AppData 49 GB). Agrāk detaļu limitu iztērēja mapes, kas tika apstaigātas pirmās (`.cargo`, `.codeium`…). Tagad vispirms izmēra visu, un tad patur 60 000 lielākos blokus, lai kur tie atrastos. Sīkumi apvienoti vienā blokā "… +N".
 
 ## 9. Safe Cleanup ⚠️
 - [x] ✅ Viss pārbaudīts: cilnes, Ignore, Clean all ar izmēru, atkritne, brīdinājums. Package Cache, SLCache un MSOCache nav sarakstā.
 
 ## 10. Settings
 - [x] ✅ Tēmas, akcents, blīvums, valodas pārslēgšana, valodu mapes atvēršana.
-- [ ] 🔧 **Pašu valodas fails**: tavs `cheburek..json` netika ielādēts, jo nosaukumā ir punkts. Tagad punkti ir atļauti, un faili, kas saglabāti ar BOM (Notepad), arī tiek nolasīti. `en.template.json` vienmēr atjaunojas uz pašreizējo versiju (vecajam trūka ~170 atslēgu).
-- [ ] 🔧 **Known publishers**: ierakstu atver ar vienu klikšķi (agrāk vajadzēja dubultklikšķi).
-- [ ] 🔧 "Update now" kļūdas vai statusa teksts ir savā rindā virs pogām, tāpēc pogas nepārbīdās.
+- [x] ✅ **Pašu valodas fails**: tavs `cheburek..json` netika ielādēts, jo nosaukumā ir punkts. Tagad punkti ir atļauti, un faili, kas saglabāti ar BOM (Notepad), arī tiek nolasīti. `en.template.json` vienmēr atjaunojas uz pašreizējo versiju (vecajam trūka ~170 atslēgu).
+- [x] ✅ **Known publishers**: atveras ar vienu klikšķi un saglabājas.
+- [x] ✅ "Update now" kļūdas vai statusa teksts ir savā rindā virs pogām, tāpēc pogas nepārbīdās.
 - [ ] 🟡 Update now darbosies, kad GitHub repozitorijs būs gatavs (skat. zemāk).
 
 ## 11. Vispārīgi
@@ -81,5 +73,5 @@
 - **Dashboard pārskats**: kopsavilkums (izmēri, skaiti), izmaiņas starp skenēšanām, pārvietotās mapes (symlink) izceltas un ar iespēju tās paslēpt.
 - **Failu pārvaldnieka sadaļa** (kā Explorer): diski no skenēšanas, atpakaļ / uz priekšu / augšup / atjaunot, skati (saraksts, mazas un lielas ikonas), failu ikonas un attēlu priekšskatījumi, izmēri, īpašnieks, datumi, Windows konteksta izvēlne.
 - **GitHub repozitorijs**: valodas, tiešsaistes identifikatori un noteikumi, versiju salīdzināšana. Atjauninājuma paziņojums augšējā joslā (pirms "Run as admin") ar saiti uz exe.
-- **Jaunas valodas**: igauņu, lietuviešu, poļu, vācu, zviedru, norvēģu, ukraiņu u.c.
+- **Jaunas valodas**: igauņu, lietuviešu, poļu, vācu, zviedru, norvēģu, ukraiņu, latgaļu u.c.
 - **JKapps**: izstrādātājs JKapps, instalācija `Program Files\JKapps\DataFilesMagic`, Start izvēlnes mape JKapps.

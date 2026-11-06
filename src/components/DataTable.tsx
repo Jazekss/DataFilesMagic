@@ -213,17 +213,6 @@ export function DataTable<T>({
   // No expandable row in view: no toggle placeholder (it only pushed
   // every name to the right).
   const anyKids = (tree ?? []).some((x) => x.nKids > 0);
-  // Checkboxes appear once something is selected (click a row).
-  const showChecks =
-    !!onSelectionChange && (selection?.size ?? 0) > 0 && viewRows.some((r) => selection!.has(rowKey(r)));
-  const toggleKey = (k: string) => {
-    if (!onSelectionChange) return;
-    const next = new Set(selection ?? []);
-    if (next.has(k)) next.delete(k);
-    else next.add(k);
-    anchor.current = k;
-    onSelectionChange(next);
-  };
 
   // Track the scroll container's size so the table can exactly fill it
   // (a spacer column absorbs the remainder - resizing one column never
@@ -693,16 +682,6 @@ export function DataTable<T>({
                         onRowContext(e, row, c.def.id);
                       }}
                     >
-                      {i === 0 && showChecks && (
-                        <input
-                          type="checkbox"
-                          className="row-check"
-                          checked={selection?.has(rowKey(row)) ?? false}
-                          onClick={(e) => e.stopPropagation()}
-                          onDoubleClick={(e) => e.stopPropagation()}
-                          onChange={() => toggleKey(rowKey(row))}
-                        />
-                      )}
                       {i === 0 && tree && (() => {
                         const ti = treeInfo.get(rowKey(row));
                         if (!ti || (!anyKids && ti.depth === 0)) return null;
