@@ -272,11 +272,29 @@ export interface CommunityInfo {
   downloaded_count: number;
   downloaded_at: number;
   downloaded_version: string;
+  /** Publishers downloaded from GitHub. */
+  publishers_count?: number;
 }
 
 export async function communityRulesInfo(): Promise<CommunityInfo | null> {
   if (!isTauri) return null;
   return invoke("community_rules_info");
+}
+
+export async function setCommunityPublishers(text: string): Promise<number> {
+  if (!isTauri) return 0;
+  return invoke("set_community_publishers", { text });
+}
+
+export async function communityPublishers(): Promise<[string, string[]][]> {
+  if (!isTauri) return [];
+  return invoke("community_publishers");
+}
+
+/** Writes a downloaded language pack; false = kept the user's own file. */
+export async function saveCommunityLanguage(id: string, json: string): Promise<boolean> {
+  if (!isTauri) return false;
+  return invoke("save_community_language", { id, json });
 }
 
 export async function setCommunityRules(json: string): Promise<number> {

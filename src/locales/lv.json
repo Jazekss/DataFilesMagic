@@ -343,7 +343,7 @@
   "pubs.saved": "Zaļš = tevis pievienots, oranžs = labots. Izmaiņas strādās nākamajā skenēšanā.",
   "lookup.title": "Tiešsaistes meklēšana",
   "lookup.enable": "Atpazīšana internetā",
-  "lookup.privacy": "Reizi dienā lejupielādē kopienas mapju sarakstu no GitHub un nezināmu mapju nosaukumus meklē publiskajā Steam veikala meklēšanā un Wikipedia. Tiek nosūtīts tikai notīrīts mapes nosaukums - nekad ceļš, failu saraksts vai lietotājvārds. Rezultāti tiek saglabāti.",
+  "lookup.privacy": "Reizi dienā no GitHub lejupielādē kopienas mapju sarakstu, izstrādātāju sarakstu un valodu pakotnes, kā arī pārbauda, vai ir jauna versija. Nezināmu mapju nosaukumus meklē publiskajā Steam veikala meklēšanā un Wikipedia. Tiek nosūtīts tikai notīrīts mapes nosaukums - nekad ceļš, failu saraksts vai lietotājvārds. Rezultāti tiek saglabāti kešatmiņā.",
   "lookup.queue": "Tiešsaistes rinda: {count}",
   "settings.showIcons": "Rādīt programmu ikonas",
   "appdata.title": "AppData",
@@ -676,5 +676,9 @@
   "unknown.bulkReset": "Atiestatīt (noņemt manas atzīmes)",
   "unknown.bulkClear": "Noņemt atlasi",
   "unknown.bulkDone": "Izdarīts {n} mapēm.",
-  "bulk.copyPaths": "Kopēt ceļus"
+  "bulk.copyPaths": "Kopēt ceļus",
+  "update.available": "Atjauninājums {version}",
+  "update.hint": "Pieejama versija {version} - atver lejupielādes lapu GitHub",
+  "lookup.syncedAll": "Lejupielādēts: {rules} noteikumi, {publishers} izstrādātāji, {languages} valodas",
+  "lookup.pubsInfo": "{count} izstrādātāji"
 }

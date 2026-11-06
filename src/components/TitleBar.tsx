@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { isAdmin, isTauri, restartAsAdmin } from "../lib/api";
+import { isAdmin, isTauri, openExternal, restartAsAdmin } from "../lib/api";
+import { checkForUpdate, type UpdateInfo } from "../lib/community";
 import { useI18n } from "../lib/i18n";
 import logo from "../assets/logo.png";
 
@@ -10,6 +11,11 @@ export function TitleBar() {
   const [admin, setAdmin] = useState<boolean | null>(null);
   useEffect(() => {
     isAdmin().then(setAdmin).catch(() => setAdmin(false));
+  }, []);
+  // A newer release on GitHub: a button before the admin shield.
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  useEffect(() => {
+    checkForUpdate().then(setUpdate).catch(() => {});
   }, []);
   // window.alert is not shown in the app window - use an inline note.
   const [adminMsg, setAdminMsg] = useState("");
@@ -55,6 +61,15 @@ export function TitleBar() {
         <span className="tb-tag">{t("app.tagline")}</span>
       </div>
       <div className="tb-spacer" />
+      {update && (
+        <button
+          className="tb-update"
+          title={t("update.hint", { version: update.version })}
+          onClick={() => void openExternal(update.url)}
+        >
+          ⬆ {t("update.available", { version: update.version })}
+        </button>
+      )}
       {isTauri && admin !== null && (
         <button
           className={"tb-admin" + (admin ? " is-admin" : "")}

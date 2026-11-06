@@ -33,7 +33,7 @@ import {
   type CommunityInfo,
   type MovedItem,
 } from "../lib/api";
-import { REPO_URL, syncCommunityRules } from "../lib/community";
+import { REPO_URL, syncCommunity } from "../lib/community";
 import { AuthorLinks, CoffeeButton } from "../components/AuthorLinks";
 import { PublishersCard } from "../components/PublishersEditor";
 import { MovedFolders } from "../components/MovedFolders";
@@ -368,6 +368,9 @@ export function Settings() {
                     builtin: community?.builtin_count ?? 0,
                     downloaded: community?.downloaded_count ?? 0,
                   })}
+                  {community?.publishers_count
+                    ? " · " + t("lookup.pubsInfo", { count: community.publishers_count })
+                    : ""}
                   {community?.downloaded_at
                     ? " · " + fmtDate(community.downloaded_at)
                     : ""}
@@ -383,9 +386,15 @@ export function Settings() {
                   disabled={!isTauri}
                   onClick={() => {
                     setSyncMsg(t("common.loading"));
-                    syncCommunityRules(true)
-                      .then((n) => {
-                        setSyncMsg(t("lookup.synced", { count: n ?? 0 }));
+                    syncCommunity()
+                      .then((r) => {
+                        setSyncMsg(
+                          t("lookup.syncedAll", {
+                            rules: r.rules,
+                            publishers: r.publishers ?? 0,
+                            languages: r.languages ?? 0,
+                          }),
+                        );
                         communityRulesInfo().then(setCommunity);
                       })
                       .catch((e) => setSyncMsg(t("lookup.syncFailed") + " " + String(e)));

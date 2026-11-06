@@ -134,9 +134,7 @@ pub fn start_scan(
             app_roots.extend(custom_aux_roots(&db));
             // Publisher index doubles in the scanner (AppData vendor
             // containers) and the post-scan owner attribution.
-            let pubs = crate::publishers::publisher_index(
-                &db.get_setting("publisherDb").unwrap_or_default(),
-            );
+            let pubs = crate::publishers::publisher_index(&publisher_text(&db));
             let cache_days = sys_cache_days(&db);
             scanner::set_sys_size_cache(load_sys_cache(&db, cache_days));
             let mut r = scanner::run_scan(
@@ -1215,6 +1213,70 @@ pub struct CommunityInfo {
     pub downloaded_count: usize,
     pub downloaded_at: i64,
     pub downloaded_version: String,
+    /// Publishers downloaded from GitHub (rules/publishers.txt).
+    pub publishers_count: usize,
+}
+
+/// Publisher additions: the GitHub list first, then the user's own
+/// lines - a user entry with the same name wins (it comes later).
+fn publisher_text(db: &db::Db) -> String {
+    format!(
+        "{}\n{}",
+        db.get_setting("communityPublishers").unwrap_or_default(),
+        db.get_setting("publisherDb").unwrap_or_default()
+    )
+}
+
+/// Stores the downloaded publisher list (`Name = alias, alias` lines).
+#[tauri::command]
+pub fn set_community_publishers(state: State<AppState>, text: String) -> Result<usize, String> {
+    if text.len() > 512 * 1024 {
+        return Err("publisher list too large".into());
+    }
+    let n = crate::publishers::parse_custom(&text).len();
+    state.db.set_setting("communityPublishers", &text);
+    dlog!("INFO", "community", "publishers downloaded: {}", n);
+    Ok(n)
+}
+
+/// The downloaded publisher list, shown in Settings next to the user's.
+#[tauri::command]
+pub fn community_publishers(state: State<AppState>) -> Vec<(String, Vec<String>)> {
+    crate::publishers::parse_custom(&state.db.get_setting("communityPublishers").unwrap_or_default())
+}
+
+/// Saves a language pack downloaded from GitHub into the langs folder.
+/// Files the user made themselves (no `"_source": "github"` marker) are
+/// never overwritten. Returns true when the file was written.
+#[tauri::command]
+pub fn save_community_language(state: State<AppState>, id: String, json: String) -> Result<bool, String> {
+    let ok_id = (2..=16).contains(&id.len())
+        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+    if !ok_id {
+        return Err(format!("bad language id {:?}", id));
+    }
+    let mut map: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(json.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
+    if map.values().any(|v| !v.is_string()) || map.len() > 5000 {
+        return Err("language pack must be a flat object of strings".into());
+    }
+    let dir = langs_dir(&state);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{}.json", id));
+    if let Ok(old) = std::fs::read_to_string(&path) {
+        let ours = serde_json::from_str::<serde_json::Value>(old.trim_start_matches('\u{feff}'))
+            .ok()
+            .and_then(|v| v["_source"].as_str().map(|s| s == "github"))
+            .unwrap_or(false);
+        if !ours {
+            dlog!("INFO", "community", "language {} kept (user file)", id);
+            return Ok(false);
+        }
+    }
+    map.insert("_source".into(), serde_json::Value::String("github".into()));
+    let text = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(true)
 }
 
 /// Stores a freshly downloaded community rules file (validated first).
@@ -1252,6 +1314,10 @@ pub fn community_rules_info(state: State<AppState>) -> CommunityInfo {
             .and_then(|v| v.parse().ok())
             .unwrap_or(0),
         downloaded_version: dl.and_then(|f| f.updated).unwrap_or_default(),
+        publishers_count: crate::publishers::parse_custom(
+            &state.db.get_setting("communityPublishers").unwrap_or_default(),
+        )
+        .len(),
     }
 }
 

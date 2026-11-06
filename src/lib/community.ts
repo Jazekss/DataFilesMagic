@@ -1,10 +1,27 @@
-import { communityRulesInfo, getSetting, isTauri, setCommunityRules } from "./api";
+import {
+  communityRulesInfo,
+  getPlatformInfo,
+  getSetting,
+  isTauri,
+  saveCommunityLanguage,
+  setCommunityPublishers,
+  setCommunityRules,
+  setSetting,
+} from "./api";
 
 /** GitHub repository of the project (also used for "Suggest" links). */
 export const REPO_URL = "https://github.com/Jazekss/DataFilesMagic";
 /** Raw community rules file - plain download, nothing is ever sent. */
 export const RULES_URL =
   "https://raw.githubusercontent.com/Jazekss/DataFilesMagic/main/rules/folders.json";
+/** Raw base of the repository's default branch. */
+const RAW = "https://raw.githubusercontent.com/Jazekss/DataFilesMagic/main";
+/** Community publisher list: `Name = alias, alias` per line. */
+export const PUBLISHERS_URL = `${RAW}/rules/publishers.txt`;
+/** Language packs: index + one `<id>.json` per language. */
+export const LANGS_URL = `${RAW}/langs`;
+/** Latest published release (exe download page). */
+const RELEASE_API = "https://api.github.com/repos/Jazekss/DataFilesMagic/releases/latest";
 export const COFFEE_URL = "https://buymeacoffee.com/jazeknom";
 export const PROFILE_URL = "https://github.com/Jazekss";
 export const WEBSITE_URL = "https://jkdizains.lv";
@@ -28,6 +45,92 @@ export async function syncCommunityRules(force = false): Promise<number | null> 
   const res = await fetch(RULES_URL, { cache: "no-store" });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return setCommunityRules(await res.text());
+}
+
+export interface SyncResult {
+  rules: number;
+  publishers: number | null;
+  languages: number | null;
+}
+
+/**
+ * "Update now": folder rules, the publisher list and language packs.
+ * Rules are required (an error is shown); publishers and languages are
+ * optional - a missing file just counts as null.
+ */
+export async function syncCommunity(): Promise<SyncResult> {
+  const rules = (await syncCommunityRules(true)) ?? 0;
+  let publishers: number | null = null;
+  try {
+    const r = await fetch(PUBLISHERS_URL, { cache: "no-store" });
+    if (r.ok) publishers = await setCommunityPublishers(await r.text());
+  } catch {
+    /* optional */
+  }
+  let languages: number | null = null;
+  try {
+    const r = await fetch(`${LANGS_URL}/index.json`, { cache: "no-store" });
+    if (r.ok) {
+      const idx = (await r.json()) as { languages?: { id: string }[] };
+      languages = 0;
+      for (const l of idx.languages ?? []) {
+        const f = await fetch(`${LANGS_URL}/${encodeURIComponent(l.id)}.json`, { cache: "no-store" });
+        if (f.ok && (await saveCommunityLanguage(l.id, await f.text()).catch(() => false))) languages++;
+      }
+    }
+  } catch {
+    /* optional */
+  }
+  return { rules, publishers, languages };
+}
+
+export interface UpdateInfo {
+  version: string;
+  url: string;
+}
+
+/** "0.10.1" > "0.9.3"; a leading "v" is ignored. */
+export function isNewer(latest: string, current: string): boolean {
+  const p = (v: string) => v.replace(/^v/i, "").split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  const a = p(latest);
+  const b = p(current);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+  }
+  return false;
+}
+
+/**
+ * Checks GitHub Releases at most once a day (cached in settings). Returns
+ * the newer release, or null when up to date / offline / repo private.
+ */
+export async function checkForUpdate(): Promise<UpdateInfo | null> {
+  if (!isTauri) return null;
+  const current = (await getPlatformInfo()).app_version;
+  const now = Math.floor(Date.now() / 1000);
+  let cached: { at: number; version: string; url: string } | null = null;
+  try {
+    cached = JSON.parse((await getSetting("update.latest")) || "null");
+  } catch {
+    cached = null;
+  }
+  if (!cached || now - cached.at > DAY) {
+    try {
+      const r = await fetch(RELEASE_API, { cache: "no-store", headers: { Accept: "application/vnd.github+json" } });
+      if (r.ok) {
+        const j = (await r.json()) as { tag_name?: string; html_url?: string };
+        cached = { at: now, version: j.tag_name ?? "", url: j.html_url ?? `${REPO_URL}/releases/latest` };
+      } else {
+        cached = { at: now, version: "", url: "" };
+      }
+      await setSetting("update.latest", JSON.stringify(cached));
+    } catch {
+      return null;
+    }
+  }
+  return cached.version && isNewer(cached.version, current)
+    ? { version: cached.version.replace(/^v/i, ""), url: cached.url }
+    : null;
 }
 
 /** Last folder names of a path: [name, parent]. Never the full path. */

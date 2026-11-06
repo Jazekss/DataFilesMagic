@@ -1,0 +1,10 @@
+# Community publisher list for Data&Files Magic.
+# Downloaded by the app ("Update now", or once a day when online lookup
+# is on) and added to the ~90 built-in publishers.
+#
+# One publisher per line:   Canonical Name = alias1, alias2
+# Aliases are folder names that belong to this publisher (case and
+# spaces are ignored). Lines starting with # are comments.
+#
+# Example:
+# JKapps = jkapps, jk apps

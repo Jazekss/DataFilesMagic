@@ -343,7 +343,7 @@
   "pubs.saved": "Green = added by you, orange = edited. Changes apply to the next scan.",
   "lookup.title": "Online lookup",
   "lookup.enable": "Online identification",
-  "lookup.privacy": "Downloads the community folder list from GitHub once a day and looks up unknown folder names on the public Steam store search and Wikipedia. Only a cleaned folder name is sent - never a path, file list or user name. Results are cached.",
+  "lookup.privacy": "Once a day downloads from GitHub the community folder list, publisher list and language packs, and checks for a new version. Unknown folder names are looked up on the public Steam store search and Wikipedia. Only a cleaned folder name is sent - never a path, file list or user name. Results are cached.",
   "lookup.queue": "Online lookup queue: {count}",
   "settings.showIcons": "Show app icons",
   "appdata.title": "AppData",
@@ -676,5 +676,9 @@
   "unknown.bulkReset": "Reset (remove my marks)",
   "unknown.bulkClear": "Clear selection",
   "unknown.bulkDone": "Done for {n} folders.",
-  "bulk.copyPaths": "Copy paths"
+  "bulk.copyPaths": "Copy paths",
+  "update.available": "Update {version}",
+  "update.hint": "Version {version} is available - opens the download page on GitHub",
+  "lookup.syncedAll": "Downloaded: {rules} rules, {publishers} publishers, {languages} languages",
+  "lookup.pubsInfo": "{count} publishers"
 }

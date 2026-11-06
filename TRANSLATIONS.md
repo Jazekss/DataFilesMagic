@@ -17,6 +17,23 @@ Users can drop a community language pack into the app's `langs` folder:
 
 Existing pack files are never overwritten — your translations are safe.
 
+## Language packs from GitHub (no app update needed)
+
+Packs in this repository's `langs/` folder are downloaded by every
+installed app ("Settings → Update now", or once a day when online lookup
+is on) into the user's langs folder:
+
+1. Add `langs/<id>.json` (id: lowercase letters, digits, `-`, e.g. `et`,
+   `de`, `ltg`), translated from `src/locales/en.json`, with a `"_label"`
+   such as `"Eesti"`.
+2. List it in `langs/index.json`:
+   `{ "version": 1, "languages": [{ "id": "et", "label": "Eesti" }] }`.
+3. Open a Pull Request.
+
+A pack the user made themselves with the same file name is never
+overwritten: only files that came from GitHub (`"_source": "github"`) are
+updated.
+
 ## The contributor way (bundled language)
 
 1. Copy `src/locales/en.json` → `src/locales/de.json`.

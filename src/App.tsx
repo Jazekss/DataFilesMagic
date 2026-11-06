@@ -30,7 +30,7 @@ import { useI18n } from "./lib/i18n";
 import { ContextMenu, type CtxItem, type CtxState } from "./components/ContextMenu";
 import { ScopeProvider } from "./lib/scopeFilter";
 import { FolderActionsHost } from "./components/FolderActions";
-import { syncCommunityRules } from "./lib/community";
+import { syncCommunity, syncCommunityRules } from "./lib/community";
 
 /** React-controlled inputs need the native setter + input event. */
 function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, v: string) {
@@ -125,7 +125,10 @@ function Shell() {
     getPlatformInfo().then(setPlatform);
     getSetting("splash_seen").then((v) => setSplashSeen(v === "1"));
     // Community folder rules: daily download when online lookup is on.
-    syncCommunityRules().catch(() => {});
+    // Rules, publishers and languages: daily, when online lookup is on.
+    syncCommunityRules()
+      .then((n) => (n == null ? null : syncCommunity()))
+      .catch(() => {});
     // Restore the last page visited.
     getSetting("lastPage")
       .then((v) => {
