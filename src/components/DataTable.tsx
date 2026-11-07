@@ -52,6 +52,10 @@ export interface DataTableProps<T> {
   emptyText?: string;
   maxHeight?: number | string;
   headExtra?: React.ReactNode;
+  /** Hide the "N items" count in the header (the page shows its own). */
+  hideCount?: boolean;
+  /** Line under the table (counts, hints). */
+  footer?: React.ReactNode;
   /** Centered in the header bar (e.g. a search box). */
   headCenter?: React.ReactNode;
   style?: React.CSSProperties;
@@ -90,6 +94,8 @@ export function DataTable<T>({
   emptyText,
   maxHeight,
   headExtra,
+  hideCount,
+  footer,
   headCenter,
   style,
   expandable = true,
@@ -515,9 +521,11 @@ export function DataTable<T>({
     >
       <div className="panel-head" style={{ position: "relative" }}>
         {title && <span>{title}</span>}
-        <span className="muted" style={{ fontWeight: 400 }}>
-          {t("common.items", { count: sortedRows.length })}
-        </span>
+        {!hideCount && (
+          <span className="muted" style={{ fontWeight: 400 }}>
+            {t("common.items", { count: sortedRows.length })}
+          </span>
+        )}
         {headExtra}
         <span className="spacer" />
         {headCenter}
@@ -729,6 +737,7 @@ export function DataTable<T>({
           </tbody>
         </table>
       </div>
+      {footer && <div className="table-foot">{footer}</div>}
       <ContextMenu state={ctx} onClose={() => setCtx(null)} />
     </div>
   );

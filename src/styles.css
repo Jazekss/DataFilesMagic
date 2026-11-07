@@ -1675,3 +1675,142 @@ a { color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   .app-ico { transition: none; }
 }
+
+/* ---------- File Manager ---------- */
+.fm {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 8px;
+}
+.fm-side {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 6px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+}
+.fm-sec {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--muted);
+  padding: 8px 6px 3px;
+}
+.fm-sec:first-child { padding-top: 2px; }
+.fm-empty { font-size: 11px; padding: 2px 6px; }
+.fm-root {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius);
+  padding: 4px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fm-root.small { font-size: 11.5px; padding: 3px 6px 3px 14px; color: var(--muted); }
+.fm-root:hover { background: var(--panel-hover); color: var(--text); }
+.fm-root.active { background: var(--accent-soft); }
+.fm-group { margin-bottom: 4px; }
+.fm-group-head { display: flex; justify-content: space-between; align-items: center; padding: 2px 6px; }
+.linklike {
+  font: inherit;
+  font-size: 12px;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.linklike.muted { color: var(--muted); }
+.linklike:hover { text-decoration: underline; }
+.fm-target { font-size: 11.5px; padding: 2px 6px; word-break: break-all; }
+
+.fm-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; }
+.fm-bar { display: flex; align-items: center; gap: 4px; }
+.fm-bar .grow { flex: 1; min-width: 0; }
+.fm-crumbs {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: text;
+}
+.fm-crumb-wrap { display: inline-flex; align-items: center; }
+.fm-crumb {
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: 3px;
+  padding: 1px 4px;
+  cursor: pointer;
+}
+.fm-crumb:hover { background: var(--panel-hover); }
+.fm-sep { color: var(--muted); padding: 0 1px; }
+.fm-new { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.fm-new .input { width: 240px; }
+.fm-glyph {
+  flex: none;
+  width: 16px;
+  height: 13px;
+  margin: 0 1px;
+  border: 1.5px solid var(--muted);
+  border-radius: 2px;
+}
+.fm-glyph.dir { border-color: var(--risk-yellow); border-top-width: 3px; }
+.dtable tbody tr.is-link td { color: var(--muted); }
+.table-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted);
+  flex: none;
+}
+.table-foot .spacer { flex: 1; }
+/* File Manager: toolbar lives in the table header */
+.fm-bar { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; font-weight: 400; }
+.fm-addr { flex: 1; min-width: 120px; height: 26px; }
+.fm-tag {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--muted);
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+.fm-msg { font-size: 12px; }
+.fm-msg.is-err { color: var(--risk-red); }
+.fm-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dtable tbody tr.is-private td { color: var(--muted); font-style: italic; }
+/* Known publishers: note and share button each on their own full-width line */
+.pubs-foot { display: flex; flex-direction: column; gap: 6px; padding: 4px 0; }
+.pubs-foot .hint { display: block; width: 100%; }
+.pubs-share { width: 100%; justify-content: center; }
+.fm-bar { flex-wrap: wrap; row-gap: 4px; }
+.fm-bar .btn { flex: none; white-space: nowrap; }
+.fm-addr { flex: 1 1 200px; }
+/* Take the whole header row (the panel-head spacer shares free space). */
+.panel-head > .fm-bar { flex: 1000 1 0; }

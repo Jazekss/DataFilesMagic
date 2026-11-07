@@ -679,7 +679,7 @@ export function Scan() {
   const scanBulk = useBulk(
     t,
     pathContextMenu(t, fCols, { info: setDetail, portable: true, browse: setBrowse, onChanged: reload }),
-    { ignore: true, onChanged: reload },
+    { ignore: true, onChanged: reload, id: "scan" },
   );
 
   return (

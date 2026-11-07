@@ -231,7 +231,7 @@ export function AppDataPage() {
       .filter((f) => !f.is_container && norm(f.parent_path) === norm(z.root))
       .reduce((s, f) => s + f.size_bytes, 0);
 
-  const adBulk = useBulk<FolderEntry>(t, (r) => rowMenu(r), { ignore: true, onChanged: reload });
+  const adBulk = useBulk<FolderEntry>(t, (r) => rowMenu(r), { ignore: true, onChanged: reload, id: "appdata" });
 
   return (
     <>

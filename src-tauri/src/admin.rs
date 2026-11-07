@@ -47,7 +47,7 @@ pub fn is_elevated() -> bool {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn is_admin() -> bool {
     is_elevated()
 }
@@ -80,7 +80,7 @@ pub fn launch_elevated_copy() -> Result<(), String> {
 
 /// Starts a new elevated copy of the app and closes this one.
 /// Returns Err when the prompt was refused - the current window stays.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn restart_as_admin(app: AppHandle) -> Result<(), String> {
     if is_elevated() {
         return Ok(());
@@ -124,7 +124,7 @@ pub fn regedit_path(key: &str) -> String {
 
 /// Opens Registry Editor at `key`: sets regedit's LastKey (per user) and
 /// starts a new instance (`-m`), which reads it. regedit asks for UAC itself.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_registry_key(key: String) -> Result<(), String> {
     #[cfg(windows)]
     {

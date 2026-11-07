@@ -14,6 +14,7 @@ import { TableShell } from "../components/TableShell";
 import { DetailsModal } from "../components/DetailsModal";
 import { folderColumns, pathContextMenu } from "../lib/columns";
 import { buildFolderTree } from "../lib/collapse";
+import { useRememberedSelection } from "../lib/bulk";
 
 type Tab = "unknown" | "online" | "personal" | "appdata" | "gamedata" | "cache" | "ignored";
 
@@ -42,7 +43,7 @@ export function UnknownFolders() {
   const [detail, setDetail] = useState<FolderEntry | null>(null);
   const [hits, setHits] = useState<Record<string, OnlineHit>>({});
   const [looking, setLooking] = useState(false);
-  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [sel, setSel] = useRememberedSelection("unknown");
 
   const load = useCallback(() => {
     getLastReport().then(setReport);

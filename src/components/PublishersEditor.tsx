@@ -134,10 +134,10 @@ export function PublishersCard() {
             ))}
         </div>
       </div>
-      <div className="row">
+      <div className="pubs-foot">
         <span className="hint">{t("pubs.saved")}</span>
         {custom.length > 0 && (
-          <button className="btn" onClick={() => openExternal(suggestUrl(custom))}>
+          <button className="btn pubs-share" onClick={() => openExternal(suggestUrl(custom))}>
             {t("pubs.share")}
           </button>
         )}

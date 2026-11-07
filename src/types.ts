@@ -222,6 +222,7 @@ export type PageId =
   | "appdata"
   | "largefiles"
   | "dirtree"
+  | "files"
   | "unknown"
   | "cleanup"
   | "settings";

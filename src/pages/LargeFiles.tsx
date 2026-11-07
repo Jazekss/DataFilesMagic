@@ -104,7 +104,7 @@ export function LargeFiles() {
     })
     .filter((x) => x.id === "all" || x.n > 0);
 
-  const lfBulk = useBulk<FileEntry>(t, fileContextMenu(t, cols));
+  const lfBulk = useBulk<FileEntry>(t, fileContextMenu(t, cols), { id: "largefiles" });
 
   return (
     <>

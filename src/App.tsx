@@ -23,6 +23,7 @@ import { AppsGames } from "./pages/AppsGames";
 import { AppDataPage } from "./pages/AppDataPage";
 import { LargeFiles } from "./pages/LargeFiles";
 import { DirTree } from "./pages/DirTree";
+import { FileManager } from "./pages/FileManager";
 import { UnknownFolders } from "./pages/UnknownFolders";
 import { SafeCleanup } from "./pages/SafeCleanup";
 import { Settings } from "./pages/Settings";
@@ -95,6 +96,7 @@ const PAGE_IDS: PageId[] = [
   "appdata",
   "largefiles",
   "dirtree",
+  "files",
   "unknown",
   "cleanup",
   "settings",
@@ -291,6 +293,7 @@ function Shell() {
             {page === "appdata" && <AppDataPage />}
             {page === "largefiles" && <LargeFiles />}
             {page === "dirtree" && <DirTree />}
+            {page === "files" && <FileManager />}
             {page === "unknown" && <UnknownFolders />}
             {page === "cleanup" && <SafeCleanup />}
             {page === "settings" && <Settings />}

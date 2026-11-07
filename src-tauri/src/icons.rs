@@ -177,12 +177,8 @@ fn main_exe(dir: &str, name: Option<&str>) -> Option<String> {
 /// 32x32 icon of `path` (exe/dll/ico) as PNG bytes.
 #[cfg(windows)]
 fn platform_icon_png(path: &str, index: i32) -> Option<Vec<u8>> {
-    use windows_sys::Win32::Graphics::Gdi::{
-        CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
-        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-    };
     use windows_sys::Win32::UI::Shell::ExtractIconExW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
+    use windows_sys::Win32::UI::WindowsAndMessaging::HICON;
 
     let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
     let mut large: HICON = std::ptr::null_mut();
@@ -191,11 +187,50 @@ fn platform_icon_png(path: &str, index: i32) -> Option<Vec<u8>> {
     if n == 0 || n == u32::MAX || large.is_null() {
         return None;
     }
+    hicon_to_png(large)
+}
+
+/// The icon Explorer shows for a file type (by extension) or for a folder,
+/// as PNG bytes. Uses only the name, so the file itself is never opened.
+#[cfg(windows)]
+fn shell_type_icon_png(name: &str, is_dir: bool) -> Option<Vec<u8>> {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
+    use windows_sys::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES};
+
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    let attrs = if is_dir { FILE_ATTRIBUTE_DIRECTORY } else { FILE_ATTRIBUTE_NORMAL };
+    // SAFETY: zeroed out-struct of the right size; flags ask for an icon
+    // derived from the name/attributes only.
+    unsafe {
+        let mut info: SHFILEINFOW = std::mem::zeroed();
+        let r = SHGetFileInfoW(
+            wide.as_ptr(),
+            attrs,
+            &mut info,
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES,
+        );
+        if r == 0 || info.hIcon.is_null() {
+            return None;
+        }
+        hicon_to_png(info.hIcon)
+    }
+}
+
+/// Converts an icon handle to PNG and frees the handle.
+#[cfg(windows)]
+fn hicon_to_png(icon: windows_sys::Win32::UI::WindowsAndMessaging::HICON) -> Option<Vec<u8>> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
+        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
+
     let mut result = None;
     // SAFETY: plain Win32 GDI calls on handles we own and free below.
     unsafe {
         let mut info: ICONINFO = std::mem::zeroed();
-        if GetIconInfo(large, &mut info) != 0 {
+        if GetIconInfo(icon, &mut info) != 0 {
             let mut bm: BITMAP = std::mem::zeroed();
             let color = if !info.hbmColor.is_null() { info.hbmColor } else { info.hbmMask };
             if GetObjectW(color, std::mem::size_of::<BITMAP>() as i32, &mut bm as *mut _ as *mut _) != 0 {
@@ -243,7 +278,7 @@ fn platform_icon_png(path: &str, index: i32) -> Option<Vec<u8>> {
                 DeleteObject(info.hbmMask);
             }
         }
-        DestroyIcon(large);
+        DestroyIcon(icon);
     }
     result
 }
@@ -251,6 +286,58 @@ fn platform_icon_png(path: &str, index: i32) -> Option<Vec<u8>> {
 #[cfg(not(windows))]
 fn platform_icon_png(_path: &str, _index: i32) -> Option<Vec<u8>> {
     None
+}
+
+#[cfg(not(windows))]
+fn shell_type_icon_png(_name: &str, _is_dir: bool) -> Option<Vec<u8>> {
+    None
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FileIconRequest {
+    pub path: String,
+    pub is_dir: bool,
+}
+
+/// Icons for a folder listing. Folders and ordinary files share one icon
+/// per type (cached by extension); exe/ico files carry their own icon.
+pub fn file_icons_for(items: &[FileIconRequest]) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for it in items {
+        let ext = std::path::Path::new(&it.path)
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let own = !it.is_dir && matches!(ext.as_str(), "exe" | "ico" | "scr" | "cpl");
+        let ck = if it.is_dir {
+            "type:<folder>".to_string()
+        } else if own {
+            format!("file:{}", it.path.to_lowercase())
+        } else {
+            format!("type:.{}", ext)
+        };
+        let hit = cache().lock().get(&ck).cloned();
+        let url = match hit {
+            Some(v) => v,
+            None => {
+                let png = if own {
+                    platform_icon_png(&it.path, 0)
+                        .or_else(|| shell_type_icon_png(&format!("x.{}", ext), false))
+                } else if it.is_dir {
+                    shell_type_icon_png("folder", true)
+                } else {
+                    shell_type_icon_png(&format!("x.{}", ext), false)
+                };
+                let v = png.map(|p| format!("data:image/png;base64,{}", base64(&p)));
+                cache().lock().insert(ck, v.clone());
+                v
+            }
+        };
+        if let Some(u) = url {
+            out.insert(it.path.clone(), u);
+        }
+    }
+    out
 }
 
 /// Minimal PNG writer (RGBA, stored/uncompressed deflate) - icons are

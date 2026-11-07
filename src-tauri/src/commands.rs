@@ -15,7 +15,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_platform_info() -> PlatformInfo {
     PlatformInfo {
         mode: platform::mode().to_string(),
@@ -24,7 +24,7 @@ pub fn get_platform_info() -> PlatformInfo {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_drives(state: State<AppState>) -> Vec<DriveInfo> {
     let mock = state
         .db
@@ -38,18 +38,18 @@ pub fn get_drives(state: State<AppState>) -> Vec<DriveInfo> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_default_targets() -> Vec<String> {
     platform::default_scan_targets()
 }
 
 /// Structured scan targets grouped by drive for the Scan page UI.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_scan_targets() -> Vec<ScanTarget> {
     platform::scan_targets()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_appdata_roots() -> Vec<String> {
     if platform::is_windows() {
         platform::windows::appdata_roots()
@@ -227,7 +227,7 @@ pub fn start_scan(
     Ok(scan_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn cancel_scan(state: State<AppState>) {
     state.cancel.store(true, Ordering::SeqCst);
     // Unpause so a paused scan can observe the cancel flag and exit.
@@ -236,7 +236,7 @@ pub fn cancel_scan(state: State<AppState>) {
 
 /// Pauses the running scan (it waits between folders until resumed).
 /// Also flags the cached progress so the UI switches immediately.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn pause_scan(app: AppHandle, state: State<AppState>) {
     state.pause.store(true, Ordering::SeqCst);
     let mut s = state.status.lock();
@@ -247,7 +247,7 @@ pub fn pause_scan(app: AppHandle, state: State<AppState>) {
 }
 
 /// Resumes a paused scan.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn resume_scan(app: AppHandle, state: State<AppState>) {
     state.pause.store(false, Ordering::SeqCst);
     let mut s = state.status.lock();
@@ -257,7 +257,7 @@ pub fn resume_scan(app: AppHandle, state: State<AppState>) {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_scan_status(state: State<AppState>) -> Option<ScanProgress> {
     state.status.lock().clone()
 }
@@ -369,7 +369,7 @@ pub async fn empty_green_folders(
 }
 
 /// Frontend events for the test log (IPC calls, clicks, JS errors).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn dev_log(level: String, area: String, msg: String) {
     crate::devlog::log(&level, &area, &msg);
 }
@@ -381,7 +381,7 @@ pub struct DevLogInfo {
     pub dir: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn dev_log_info() -> DevLogInfo {
     DevLogInfo {
         enabled: crate::devlog::enabled(),
@@ -390,20 +390,20 @@ pub fn dev_log_info() -> DevLogInfo {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_dev_log(state: State<AppState>, enabled: bool) {
     state.db.set_setting("devLog", if enabled { "1" } else { "0" });
     crate::devlog::set_enabled(enabled);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_log_folder() -> Result<(), String> {
     let d = crate::devlog::dir().ok_or("no log folder")?;
     open_path(d.to_string_lossy().to_string())
 }
 
 /// Drops the cached system-folder sizes - the next scan re-measures them.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn clear_sys_size_cache(state: State<AppState>) {
     state.db.set_setting("sysSizeCache", "{}");
 }
@@ -454,7 +454,7 @@ fn apply_manual_overrides(report: &mut ScanReport, db: &db::Db) {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_last_report(state: State<AppState>) -> Option<ScanReport> {
     let report = last_report(&state);
     if report.is_some() {
@@ -468,7 +468,7 @@ pub fn get_last_report(state: State<AppState>) -> Option<ScanReport> {
     None
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_dashboard(state: State<AppState>) -> DashboardData {
     let drives = get_drives(state.clone());
     let last = last_report(&state);
@@ -553,6 +553,68 @@ pub async fn app_icons(
         .map_err(|e| e.to_string())
 }
 
+/// Explorer-style icons for a folder listing, keyed by path.
+#[tauri::command]
+pub async fn file_icons(
+    items: Vec<crate::icons::FileIconRequest>,
+) -> Result<HashMap<String, String>, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::icons::file_icons_for(&items))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Creates one new, empty folder `name` inside `parent` and returns its
+/// path. Refuses protected system locations, existing names and names
+/// Windows does not allow. Nothing else on disk is touched.
+#[tauri::command(async)]
+pub fn create_folder(parent: String, name: String) -> Result<String, String> {
+    let name = name.trim().trim_end_matches(['.', ' ']).to_string();
+    const RESERVED: [&str; 22] = [
+        "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7",
+        "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    ];
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.chars().any(|c| "\\/:*?\"<>|".contains(c) || (c as u32) < 32)
+        || RESERVED.contains(&name.split('.').next().unwrap_or("").to_lowercase().as_str())
+    {
+        return Err("bad_name".to_string());
+    }
+    let parent_path = Path::new(&parent);
+    if !parent_path.is_dir() {
+        return Err("parent_missing".to_string());
+    }
+    let target = parent_path.join(&name);
+    if crate::classifier::is_protected_path(parent_path) || crate::classifier::is_protected_path(&target) {
+        return Err("protected".to_string());
+    }
+    if target.exists() {
+        return Err("exists".to_string());
+    }
+    std::fs::create_dir(&target).map_err(|e| e.to_string())?;
+    dlog!("INFO", "files", "created folder {}", target.display());
+    Ok(target.to_string_lossy().to_string())
+}
+
+/// Shows a file or folder selected in an Explorer window (never opens or
+/// runs the file itself).
+#[tauri::command(async)]
+pub fn reveal_in_explorer(path: String) -> Result<(), String> {
+    if !Path::new(&path).exists() {
+        return Err(format!("path does not exist: {}", path));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer")
+            .raw_arg(format!("/select,\"{}\"", path))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// One folder whose size changed between the previous and the last scan.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct FolderChange {
@@ -583,7 +645,7 @@ pub struct ScanChanges {
 /// Compares the last scan with the one before it. Only folders under
 /// targets both scans covered are compared, so scanning D: once and C:
 /// the next time never shows all of C: as "new".
-#[tauri::command]
+#[tauri::command(async)]
 pub fn scan_changes(state: State<AppState>) -> ScanChanges {
     let mut out = ScanChanges::default();
     let Some(last) = last_report(&state) else {
@@ -702,20 +764,20 @@ pub async fn list_installed_apps(state: State<'_, AppState>) -> Result<Vec<Insta
     .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_store_apps(state: State<AppState>) -> Vec<InstalledApp> {
     annotate_apps(&state.db, crate::registry_apps::list_store_apps())
 }
 
 /// Games known to Steam/Epic launchers - real names + install dirs,
 /// used for ownership matching and the Games tab.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_launcher_games(state: State<AppState>) -> Vec<InstalledApp> {
     annotate_apps(&state.db, crate::registry_apps::list_launcher_games())
 }
 
 /// Opens a folder in the OS file manager. Read-only operation.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_path(path: String) -> Result<(), String> {
     let p = Path::new(&path);
     if !p.exists() {
@@ -752,7 +814,7 @@ fn langs_dir(state: &State<AppState>) -> PathBuf {
 
 /// Lists custom language packs dropped into the langs folder. The display
 /// label comes from the file's optional "_label" key, else the file stem.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_custom_languages(state: State<AppState>) -> Vec<CustomLang> {
     let dir = langs_dir(&state);
     let rd = match std::fs::read_dir(&dir) {
@@ -785,7 +847,7 @@ pub fn list_custom_languages(state: State<AppState>) -> Vec<CustomLang> {
 
 /// Loads one custom language pack. `id` is the file stem; path separators
 /// and dots are rejected so the id can never escape the langs dir.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn load_custom_language(
     state: State<AppState>,
     id: String,
@@ -816,7 +878,7 @@ pub fn load_custom_language(
 
 /// Creates the langs folder, drops an English template file there, and
 /// opens it in Explorer. This is how users contribute translations.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_langs_folder(state: State<AppState>) -> Result<(), String> {
     let dir = langs_dir(&state);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -989,7 +1051,11 @@ pub async fn list_dir_children(
 pub async fn list_dir_quick(
     state: State<'_, AppState>,
     path: String,
+    all: Option<bool>,
 ) -> Result<Vec<scanner::DirChild>, String> {
+    // `all` (File Manager): also list private folders and links, marked,
+    // instead of hiding them like the Directory Tree does.
+    let all = all.unwrap_or(false);
     let private = private_map(&state.db);
     tauri::async_runtime::spawn_blocking(move || {
         let mut out = Vec::new();
@@ -998,14 +1064,19 @@ pub async fn list_dir_quick(
         };
         for e in rd.flatten() {
             let Ok(ft) = e.file_type() else { continue };
-            if ft.is_symlink() {
+            let is_link = ft.is_symlink();
+            if is_link && !all {
                 continue;
             }
             let p = e.path();
-            if private.contains_key(&p.to_string_lossy().to_lowercase()) {
+            let priv_mode = private.get(&p.to_string_lossy().to_lowercase()).cloned();
+            if priv_mode.is_some() && !all {
                 continue;
             }
-            let md = e.metadata().ok();
+            // A link's own type says "symlink"; follow it to tell folder from file.
+            let md = if is_link { std::fs::metadata(&p).ok() } else { e.metadata().ok() };
+            let is_dir = if is_link { md.as_ref().map(|m| m.is_dir()).unwrap_or(true) } else { ft.is_dir() };
+            let is_file = !is_dir && md.as_ref().map(|m| m.is_file()).unwrap_or(false);
             let modified = md
                 .as_ref()
                 .and_then(|m| m.modified().ok())
@@ -1015,14 +1086,46 @@ pub async fn list_dir_quick(
             out.push(scanner::DirChild {
                 name: e.file_name().to_string_lossy().to_string(),
                 path: p.to_string_lossy().to_string(),
-                is_dir: ft.is_dir(),
-                size_bytes: if ft.is_file() { md.map(|m| m.len()).unwrap_or(0) } else { 0 },
-                file_count: if ft.is_file() { 1 } else { 0 },
+                is_dir,
+                size_bytes: if is_file { md.map(|m| m.len()).unwrap_or(0) } else { 0 },
+                file_count: if is_file { 1 } else { 0 },
                 folder_count: 0,
                 modified_at: modified,
+                private: priv_mode,
+                is_link,
             });
         }
         out
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Size of one folder (recursive), for the File Manager's "Measure".
+/// Private sub-folders are skipped like everywhere else.
+#[tauri::command]
+pub async fn measure_folder(state: State<'_, AppState>, path: String) -> Result<scanner::DirChild, String> {
+    let private = private_map(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = std::path::Path::new(&path);
+        let kids = scanner::list_children(p, &private, &|_| {});
+        let mut total = scanner::DirChild {
+            name: p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+            path: path.clone(),
+            is_dir: true,
+            size_bytes: 0,
+            file_count: 0,
+            folder_count: 0,
+            modified_at: 0,
+            private: None,
+            is_link: false,
+        };
+        for k in kids {
+            total.size_bytes += k.size_bytes;
+            total.file_count += k.file_count;
+            total.folder_count += k.folder_count + u64::from(k.is_dir);
+        }
+        total
     })
     .await
     .map_err(|e| e.to_string())
@@ -1216,7 +1319,7 @@ pub async fn move_folder_link(
 }
 
 /// Everything DFM has moved, with a live health check of each junction.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_moved_items(state: State<AppState>) -> Vec<crate::mover::MovedItem> {
     // Keep the on-drive manifest current (also backfills moves made
     // before the manifest existed).
@@ -1288,7 +1391,7 @@ pub async fn restore_moved_item(
 }
 
 /// Forgets a moved-item record whose junction is gone (manual cleanup).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn forget_moved_item(state: State<AppState>, original: String) {
     state.db.remove_moved(&original);
 }
@@ -1302,7 +1405,7 @@ pub struct ExeIdentity {
 
 /// Reads ProductName/CompanyName from an .exe the user picked, so a
 /// folder can be attributed to it manually.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn identify_exe(path: String) -> Result<ExeIdentity, String> {
     let p = PathBuf::from(&path);
     if !p.is_file() {
@@ -1328,7 +1431,7 @@ pub fn identify_exe(path: String) -> Result<ExeIdentity, String> {
 }
 
 /// Built-in publisher database for the Settings list.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_builtin_publishers() -> Vec<(String, Vec<String>)> {
     crate::publishers::builtin_list()
 }
@@ -1354,7 +1457,7 @@ fn publisher_text(db: &db::Db) -> String {
 }
 
 /// Stores the downloaded publisher list (`Name = alias, alias` lines).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_community_publishers(state: State<AppState>, text: String) -> Result<usize, String> {
     if text.len() > 512 * 1024 {
         return Err("publisher list too large".into());
@@ -1366,7 +1469,7 @@ pub fn set_community_publishers(state: State<AppState>, text: String) -> Result<
 }
 
 /// The downloaded publisher list, shown in Settings next to the user's.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn community_publishers(state: State<AppState>) -> Vec<(String, Vec<String>)> {
     crate::publishers::parse_custom(&state.db.get_setting("communityPublishers").unwrap_or_default())
 }
@@ -1374,7 +1477,7 @@ pub fn community_publishers(state: State<AppState>) -> Vec<(String, Vec<String>)
 /// Saves a language pack downloaded from GitHub into the langs folder.
 /// Files the user made themselves (no `"_source": "github"` marker) are
 /// never overwritten. Returns true when the file was written.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_community_language(state: State<AppState>, id: String, json: String) -> Result<bool, String> {
     let ok_id = (2..=16).contains(&id.len())
         && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
@@ -1406,7 +1509,7 @@ pub fn save_community_language(state: State<AppState>, id: String, json: String)
 }
 
 /// Stores a freshly downloaded community rules file (validated first).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_community_rules(state: State<AppState>, json: String) -> Result<usize, String> {
     let f = crate::community::parse(&json)?;
     state.db.set_setting("communityRules", &json);
@@ -1422,7 +1525,7 @@ pub fn set_community_rules(state: State<AppState>, json: String) -> Result<usize
     Ok(f.rules.len())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn community_rules_info(state: State<AppState>) -> CommunityInfo {
     let builtin = crate::community::parse(crate::community::BUILTIN)
         .map(|f| f.rules.len())
@@ -1463,7 +1566,7 @@ pub async fn get_app_relations(
 /// declared in tauri.conf.json and created hidden at startup - runtime
 /// WebviewWindow creation produced a dead, unclosable white window on
 /// this machine, so we only ever show/hide the prebuilt one.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_treemap_window(app: AppHandle) -> Result<(), String> {
     let w = app
         .get_webview_window("treemap")
@@ -1475,7 +1578,7 @@ pub fn open_treemap_window(app: AppHandle) -> Result<(), String> {
 }
 
 /// Whether the Treemap pop-out window is currently visible.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn treemap_window_exists(app: AppHandle) -> bool {
     app.get_webview_window("treemap")
         .and_then(|w| w.is_visible().ok())
@@ -1484,7 +1587,7 @@ pub fn treemap_window_exists(app: AppHandle) -> bool {
 
 /// Hides the pop-out Treemap window (same as pressing its X - it stays
 /// alive in the background so re-opening is instant).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn close_treemap_window(app: AppHandle) {
     if let Some(w) = app.get_webview_window("treemap") {
         let _ = w.hide();
@@ -1495,7 +1598,7 @@ pub fn close_treemap_window(app: AppHandle) {
 }
 
 /// Opens an external http(s) URL in the default browser.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_external(url: String) -> Result<(), String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("only http(s) URLs allowed".to_string());
@@ -1526,7 +1629,7 @@ pub fn open_external(url: String) -> Result<(), String> {
 
 /// Writes a scan report to a user-chosen file. Only file write the app
 /// performs outside its own app-data database, and only on explicit request.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_report(state: State<AppState>, format: String, path: String) -> Result<(), String> {
     let report = last_report(&state).ok_or_else(|| "no scan results to export".to_string())?;
     let content = match format.as_str() {
@@ -1537,22 +1640,22 @@ pub fn export_report(state: State<AppState>, format: String, path: String) -> Re
     std::fs::write(&path, content).map_err(|e| format!("write failed: {}", e))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_setting(state: State<AppState>, key: String) -> Option<String> {
     state.db.get_setting(&key)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_setting(state: State<AppState>, key: String, value: String) {
     state.db.set_setting(&key, &value);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_column_prefs(state: State<AppState>, table_id: String) -> Vec<ColumnPref> {
     state.db.column_prefs(&table_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_column_pref(
     state: State<AppState>,
     table_id: String,
@@ -1566,7 +1669,7 @@ pub fn set_column_pref(
         .set_column_pref(&table_id, &column_id, width, visible, order_index);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reset_column_prefs(state: State<AppState>, table_id: Option<String>) {
     if let Some(id) = table_id {
         state.db.reset_column_prefs(&id);
@@ -1575,7 +1678,7 @@ pub fn reset_column_prefs(state: State<AppState>, table_id: Option<String>) {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_ignored(state: State<AppState>, path: String, ignored: bool) {
     state.db.set_ignored(&path, ignored);
     let ignored_set = state.db.ignored_paths();
@@ -1587,12 +1690,12 @@ pub fn set_ignored(state: State<AppState>, path: String, ignored: bool) {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_user_label(state: State<AppState>, path: String, label: String) {
     state.db.set_user_label(&path, &label);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_folder_override(
     state: State<AppState>,
     path: String,
@@ -1603,7 +1706,7 @@ pub fn set_folder_override(
     state.db.set_user_override(&path, &owner, &category, &note);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove_folder_override(state: State<AppState>, path: String) {
     state.db.remove_user_override(&path);
 }
@@ -1617,7 +1720,7 @@ pub struct LookupHit {
     confidence: u8,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_lookup_result(state: State<AppState>, query: String) -> Option<LookupHit> {
     state
         .db
@@ -1639,7 +1742,7 @@ pub async fn identify_folders(paths: Vec<String>) -> Vec<identify::FolderIdentit
         .unwrap_or_default()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_lookup_result(
     state: State<AppState>,
     query: String,
@@ -1929,4 +2032,26 @@ pub async fn folder_sizes(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod create_folder_tests {
+    use super::create_folder;
+
+    #[test]
+    fn creates_only_valid_new_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().to_string_lossy().to_string();
+        let made = create_folder(parent.clone(), "New games".into()).unwrap();
+        assert!(std::path::Path::new(&made).is_dir());
+        assert_eq!(create_folder(parent.clone(), "New games".into()).unwrap_err(), "exists");
+        for bad in ["", "..", "a/b", "a\\b", "x:y", "what?", "CON", "nul.txt"] {
+            assert_eq!(create_folder(parent.clone(), bad.into()).unwrap_err(), "bad_name", "{bad}");
+        }
+        assert_eq!(
+            create_folder(dir.path().join("missing").to_string_lossy().to_string(), "x".into()).unwrap_err(),
+            "parent_missing"
+        );
+        assert_eq!(create_folder(r"C:\Windows".into(), "dfm_test".into()).unwrap_err(), "protected");
+    }
 }

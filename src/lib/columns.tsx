@@ -9,6 +9,7 @@ import {
   isTauri,
   markPortableApp,
   openInDirTree,
+  openInFileManager,
   openPath,
   openRegistryKey,
   parentOf,
@@ -174,6 +175,11 @@ export function pathContextMenu<T extends { path: string; name: string; is_ignor
         disabled: row.exists === false,
         onClick: () => openInDirTree(row.path),
       });
+      items.push({
+        label: t("ctx.openInFiles"),
+        disabled: row.exists === false,
+        onClick: () => openInFileManager(row.path),
+      });
       if (opts?.browse) {
         items.push({
           label: t("ctx.browse"),
@@ -201,6 +207,11 @@ export function pathContextMenu<T extends { path: string; name: string; is_ignor
         label: t("ctx.openInTree"),
         disabled: row.exists === false,
         onClick: () => openInDirTree(row.path),
+      });
+      items.push({
+        label: t("ctx.openInFiles"),
+        disabled: row.exists === false,
+        onClick: () => openInFileManager(row.path),
       });
     }
     items.push({ separator: true });
@@ -707,6 +718,11 @@ export function fileContextMenu(
         label: t("ctx.openInTree"),
         disabled: row.exists === false,
         onClick: () => openInDirTree(parentOf(row.path)),
+      },
+      {
+        label: t("ctx.openInFiles"),
+        disabled: row.exists === false,
+        onClick: () => openInFileManager(row.path),
       },
     );
     return items;

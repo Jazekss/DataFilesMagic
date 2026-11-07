@@ -1581,6 +1581,12 @@ pub struct DirChild {
     pub file_count: u64,
     pub folder_count: u64,
     pub modified_at: i64,
+    /// Private-folder mode ("count"/"noscan"/"ignore") when the user marked it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub private: Option<String>,
+    /// Junction/symlink (e.g. a folder moved to another drive).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_link: bool,
 }
 
 /// On-demand directory browse: direct children of `path`, subdirectories
@@ -1634,6 +1640,8 @@ pub fn list_children(
                 file_count: 1,
                 folder_count: 0,
                 modified_at: modified,
+                private: None,
+                is_link: false,
             });
         }
     }
@@ -1670,6 +1678,8 @@ pub fn list_children(
                             file_count: s.files,
                             folder_count: s.folders,
                             modified_at: *modified,
+                            private: None,
+                            is_link: false,
                         })
                     })
                 })

@@ -190,6 +190,10 @@ export interface DirChild {
   file_count: number;
   folder_count: number;
   modified_at: number;
+  /** Private-folder mode when the user marked it (File Manager listing only). */
+  private?: string;
+  /** Junction/symlink, e.g. a folder moved to another drive. */
+  is_link?: boolean;
 }
 
 /**
@@ -203,9 +207,15 @@ export async function listDirChildren(path: string): Promise<DirChild[]> {
 }
 
 /** Instant listing: folder names without measured sizes (size 0). */
-export async function listDirQuick(path: string): Promise<DirChild[]> {
-  if (isTauri) return invoke("list_dir_quick", { path });
+/** Instant listing. `all` also returns private folders and links (marked). */
+export async function listDirQuick(path: string, all = false): Promise<DirChild[]> {
+  if (isTauri) return invoke("list_dir_quick", { path, all });
   return [];
+}
+
+/** Recursive size of one folder (private sub-folders skipped). */
+export async function measureFolder(path: string): Promise<DirChild> {
+  return invoke("measure_folder", { path });
 }
 
 /**
@@ -217,6 +227,31 @@ export function openInDirTree(path: string) {
     path;
   window.dispatchEvent(new CustomEvent("dfm:dtree", { detail: path }));
   window.dispatchEvent(new CustomEvent("dfm:navigate", { detail: "dirtree" }));
+}
+
+/** Opens the File Manager page at `path` (a folder, or a file to select). */
+export function openInFileManager(path: string) {
+  (window as unknown as { __dfm_files_path?: string }).__dfm_files_path = path;
+  window.dispatchEvent(new CustomEvent("dfm:files", { detail: path }));
+  window.dispatchEvent(new CustomEvent("dfm:navigate", { detail: "files" }));
+}
+
+/** Explorer-style icons (PNG data URLs) for a folder listing, keyed by path. */
+export async function getFileIcons(
+  items: { path: string; is_dir: boolean }[],
+): Promise<Record<string, string>> {
+  if (!isTauri || items.length === 0) return {};
+  return invoke("file_icons", { items });
+}
+
+/** Creates an empty folder; returns its path. Errors: bad_name, exists, protected, parent_missing. */
+export async function createFolder(parent: string, name: string): Promise<string> {
+  return invoke("create_folder", { parent, name });
+}
+
+/** Shows the item selected in an Explorer window (never opens the file). */
+export async function revealInExplorer(path: string): Promise<void> {
+  if (isTauri) return invoke("reveal_in_explorer", { path });
 }
 
 /** Interactive console user's profile (not the elevated admin one). */
