@@ -536,7 +536,7 @@ dependencies = [
 
 [[package]]
 name = "datafiles-magic"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "chrono",
  "parking_lot",
