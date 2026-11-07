@@ -543,6 +543,16 @@ pub fn get_dashboard(state: State<AppState>) -> DashboardData {
     data
 }
 
+/// Program icons (PNG data URLs) for the app lists, keyed by the row id.
+#[tauri::command]
+pub async fn app_icons(
+    items: Vec<crate::icons::IconRequest>,
+) -> Result<HashMap<String, String>, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::icons::icons_for(&items))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// One folder whose size changed between the previous and the last scan.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct FolderChange {

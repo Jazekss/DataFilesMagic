@@ -8,6 +8,7 @@ pub mod db;
 mod discover;
 mod drives;
 mod gamedetect;
+mod icons;
 pub mod export;
 mod identify;
 pub mod mover;
@@ -98,6 +99,7 @@ pub fn run() {
             commands::get_last_report,
             commands::get_dashboard,
             commands::scan_changes,
+            commands::app_icons,
             commands::list_installed_apps,
             commands::get_app_relations,
             commands::list_registry_orphans,

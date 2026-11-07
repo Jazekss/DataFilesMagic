@@ -4,6 +4,7 @@ import {
   discoverPortables,
   fmtBytes,
   fmtDate,
+  getAppIcons,
   getLastReport,
   listInstalledApps,
   listLauncherGames,
@@ -55,6 +56,7 @@ export function UninstallPage() {
   const [report, setReport] = useState<ScanReport | null>(null);
   const [tab, setTab] = useState<"all" | Kind>("all");
   const [uninst, setUninst] = useState<InstalledApp | null>(null);
+  const [icons, setIcons] = useState<Record<string, string>>({});
 
   const load = useCallback(() => {
     listInstalledApps().then(setApps).catch(() => setApps([]));
@@ -130,6 +132,37 @@ export function UninstallPage() {
     });
   }, [apps, games, found, report]);
 
+  // Icons load in the background after the list is shown; rows without an
+  // icon get a letter tile, so nothing jumps when they arrive.
+  useEffect(() => {
+    if (!settings.showIcons) return;
+    const missing = rows.filter((r) => !(r.key in icons));
+    if (missing.length === 0) return;
+    let live = true;
+    getAppIcons(
+      missing.map((r) => ({
+        id: r.key,
+        registry_key: r.app.registry_key,
+        install_location: r.app.install_location,
+        name: r.app.name,
+      })),
+    )
+      .then((got) => {
+        if (!live) return;
+        // Remember misses too, so they are not asked for again.
+        setIcons((prev) => {
+          const next = { ...prev };
+          for (const r of missing) next[r.key] = got[r.key] ?? "";
+          return next;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, settings.showIcons]);
+
   const kindLabel = (k: Kind) =>
     k === "game" ? t("uninstPage.game") : k === "portable" ? t("uninstPage.portable") : t("uninstPage.program");
 
@@ -141,10 +174,11 @@ export function UninstallPage() {
       required: true,
       value: (r) => r.app.name,
       render: (r) => (
-        <>
-          {r.app.name}
+        <span className="app-name-cell">
+          {settings.showIcons && <AppIcon src={icons[r.key]} name={r.app.name} />}
+          <span className="app-name-text">{r.app.name}</span>
           {r.app.is_new && <span className="badge-new">{t("badge.new")}</span>}
-        </>
+        </span>
       ),
     },
     { id: "kind", title: t("uninstPage.kind"), width: 90, value: (r) => kindLabel(r.kind) },
@@ -242,6 +276,17 @@ export function UninstallPage() {
       />
       <UninstallDialog app={uninst} onClose={() => setUninst(null)} onDone={load} />
     </>
+  );
+}
+
+/** 18px program icon; a letter tile while loading or when the program has none. */
+function AppIcon({ src, name }: { src: string | undefined; name: string }) {
+  if (src) return <img className="app-ico" src={src} alt="" draggable={false} />;
+  const letter = (name.match(/[\p{L}\p{N}]/u)?.[0] ?? "?").toUpperCase();
+  return (
+    <span className="app-ico app-ico-letter" aria-hidden="true">
+      {letter}
+    </span>
   );
 }
 

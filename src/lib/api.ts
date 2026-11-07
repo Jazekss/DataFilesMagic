@@ -149,6 +149,19 @@ export async function getScanChanges(): Promise<ScanChanges> {
   };
 }
 
+export interface IconRequest {
+  id: string;
+  registry_key: string | null;
+  install_location: string | null;
+  name: string | null;
+}
+
+/** Program icons as PNG data URLs, keyed by request id (missing = no icon). */
+export async function getAppIcons(items: IconRequest[]): Promise<Record<string, string>> {
+  if (!isTauri || items.length === 0) return {};
+  return invoke("app_icons", { items });
+}
+
 export async function listInstalledApps(): Promise<InstalledApp[]> {
   if (isTauri) return invoke("list_installed_apps");
   return demoApps;

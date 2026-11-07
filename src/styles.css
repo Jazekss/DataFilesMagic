@@ -1634,3 +1634,44 @@ a { color: var(--accent); }
 }
 .chg-kind.k-new { color: var(--accent); border-color: var(--accent); }
 .chg-val { text-align: right; font-size: 11px; }
+
+/* ---------- Program icons in app lists ---------- */
+.app-name-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.app-name-text { overflow: hidden; text-overflow: ellipsis; }
+.app-ico {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  object-fit: contain;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.app-ico-letter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+}
+/* The icon lifts slightly when its row is hovered or selected. */
+.dtable tbody tr:hover .app-ico,
+.dtable tbody tr.is-selected .app-ico {
+  transform: scale(1.22);
+}
+.dtable tbody tr:hover .app-ico-letter {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-ico { transition: none; }
+}
