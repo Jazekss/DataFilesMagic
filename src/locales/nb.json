@@ -749,5 +749,10 @@
   "files.measureSel": "Mål valgte ({n})",
   "files.measureSelHint": "Mål bare de valgte mappene",
   "files.measuring": "Måler {done}/{total}",
-  "files.stop": "Stopp målingen"
+  "files.stop": "Stopp målingen",
+  "files.drive": "Stasjon",
+  "files.location": "Plassering",
+  "files.searchHint": "Søk etter navn i skanneresultatene under denne mappen - trykk Enter",
+  "files.searchResults": "Søk: «{q}»",
+  "files.noResults": "Fant ingenting i skanneresultatene under denne mappen."
 }

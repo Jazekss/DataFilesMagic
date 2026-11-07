@@ -27,6 +27,7 @@ import {
   folderColumns,
   pathContextMenu,
 } from "../lib/columns";
+import { Select } from "../components/Select";
 
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
@@ -331,12 +332,12 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
   const filterRow = (
     <span className="filter-row">
       <label className="muted">{t("dash.sizeFrom")}</label>
-      <select
+      <Select
         className="input"
         style={{ width: 90 }}
         value={minSize}
-        onChange={(e) => {
-          const v = Number(e.target.value);
+        onChange={(raw) => {
+          const v = Number(raw);
           setMinSize(v);
           saveFilters({ ms: v });
         }}
@@ -346,15 +347,15 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
             {v === 0 ? t("dash.sizeAll") : fmtBytes(v)}
           </option>
         ))}
-      </select>
+      </Select>
       <label className="muted">{t("dash.scope")}</label>
-      <select
+      <Select
         className="input"
         style={{ width: 150 }}
         value={scope}
-        onChange={(e) => {
-          setLocalScope(e.target.value);
-          saveFilters({ sc: e.target.value });
+        onChange={(v) => {
+          setLocalScope(v);
+          saveFilters({ sc: v });
         }}
       >
         <option value="all">{t("scope.all")}</option>
@@ -363,7 +364,7 @@ export function Dashboard({ navigate }: { navigate: (p: PageId) => void }) {
             {s.label}
           </option>
         ))}
-      </select>
+      </Select>
       <label className="check" style={{ gap: 4 }}>
         <input
           type="checkbox"

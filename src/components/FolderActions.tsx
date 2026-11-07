@@ -23,6 +23,7 @@ import {
 import { searchUrl, suggestRuleUrl } from "../lib/community";
 import { useI18n } from "../lib/i18n";
 import type { CtxItem } from "./ContextMenu";
+import { Select } from "./Select";
 
 /** Minimal row shape the folder actions need. */
 export interface ActionRow {
@@ -249,14 +250,14 @@ function AssignModal({ req, onClose }: { req: AssignReq; onClose: () => void }) 
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
-            <select
+            <Select
               className="input"
               value={kind}
-              onChange={(e) => setKind(e.target.value as "app" | "game")}
+              onChange={(v) => setKind(v as "app" | "game")}
             >
               <option value="app">{t("fa.kindApp")}</option>
               <option value="game">{t("fa.kindGame")}</option>
-            </select>
+            </Select>
           </div>
           <div style={{ maxHeight: 340, overflow: "auto" }}>
             {list.map((a) => (

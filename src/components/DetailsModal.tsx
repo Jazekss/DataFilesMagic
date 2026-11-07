@@ -14,6 +14,7 @@ import { entryStatus, leftoverKind } from "../lib/columns";
 import { RiskBadge } from "./RiskBadge";
 import { useI18n } from "../lib/i18n";
 import type { TFunction } from "../lib/types";
+import { Select } from "./Select";
 
 type Entry = FolderEntry | InstalledApp;
 
@@ -376,10 +377,10 @@ export function DetailsModal({
                   value={owner}
                   onChange={(e) => setOwner(e.target.value)}
                 />
-                <select
+                <Select
                   className="input"
                   value={category}
-                  onChange={(e) => setCategory(e.target.value)}
+                  onChange={(v) => setCategory(v)}
                 >
                   <option value="">{t("detail.catNone")}</option>
                   <option value="app">{t("detail.catApp")}</option>
@@ -388,7 +389,7 @@ export function DetailsModal({
                   <option value="save">{t("detail.catSave")}</option>
                   <option value="leftover">{t("detail.catLeftover")}</option>
                   <option value="ignore">{t("detail.catIgnore")}</option>
-                </select>
+                </Select>
                 <input
                   className="input"
                   placeholder={t("detail.notePlaceholder")}

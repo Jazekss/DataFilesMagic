@@ -749,5 +749,10 @@
   "files.measureSel": "Izmērīt atzīmētās ({n})",
   "files.measureSelHint": "Izmērīt tikai atzīmētās mapes",
   "files.measuring": "Mēra {done}/{total}",
-  "files.stop": "Apturēt mērīšanu"
+  "files.stop": "Apturēt mērīšanu",
+  "files.drive": "Disks",
+  "files.location": "Atrašanās vieta",
+  "files.searchHint": "Meklēt nosaukumus skenēšanas rezultātos šajā mapē - spied Enter",
+  "files.searchResults": "Meklēšana: \"{q}\"",
+  "files.noResults": "Skenēšanas rezultātos šajā mapē nekas netika atrasts."
 }

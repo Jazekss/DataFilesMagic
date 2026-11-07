@@ -749,5 +749,10 @@
   "files.measureSel": "Измерить выбранные ({n})",
   "files.measureSelHint": "Измерить только выбранные папки",
   "files.measuring": "Измерение {done}/{total}",
-  "files.stop": "Остановить измерение"
+  "files.stop": "Остановить измерение",
+  "files.drive": "Диск",
+  "files.location": "Расположение",
+  "files.searchHint": "Поиск имён в результатах сканирования в этой папке - нажмите Enter",
+  "files.searchResults": "Поиск: «{q}»",
+  "files.noResults": "В результатах сканирования в этой папке ничего не найдено."
 }

@@ -749,5 +749,10 @@
   "files.measureSel": "Measure selected ({n})",
   "files.measureSelHint": "Measure only the selected folders",
   "files.measuring": "Measuring {done}/{total}",
-  "files.stop": "Stop measuring"
+  "files.stop": "Stop measuring",
+  "files.drive": "Drive",
+  "files.location": "Location",
+  "files.searchHint": "Search names in the scan results below this folder - press Enter",
+  "files.searchResults": "Search: \"{q}\"",
+  "files.noResults": "Nothing found in the scan results below this folder."
 }

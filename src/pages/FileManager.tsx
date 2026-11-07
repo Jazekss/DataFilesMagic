@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FolderEntry, ScanReport } from "../types";
+import type { DriveInfo, FolderEntry, ScanReport } from "../types";
 import {
   createFolder,
   fmtBytes,
   fmtDate,
+  getDrives,
   getFileIcons,
   getLastReport,
   getSetting,
@@ -26,8 +27,74 @@ import { RiskBadge } from "../components/RiskBadge";
 import { folderActionItems } from "../components/FolderActions";
 import { copyText } from "../lib/columns";
 import { clearSelection, useBulk, useSelectionsElsewhere } from "../lib/bulk";
+import { Select } from "../components/Select";
+
+/** 16px toolbar icons (stroke = currentColor). */
+const I = {
+  back: <path d="M10 3L5 8l5 5" />,
+  fwd: <path d="M6 3l5 5-5 5" />,
+  up: <path d="M8 13V3.5M3.5 7.5L8 3l4.5 4.5" />,
+  refresh: (
+    <>
+      <path d="M13 8a5 5 0 1 1-1.6-3.7" />
+      <path d="M13 2.5V5h-2.5" />
+    </>
+  ),
+  newFolder: (
+    <>
+      <path d="M1.5 4.5V13h13V5.5H8L6.5 4H2z" />
+      <path d="M8 7.3v4M6 9.3h4" />
+    </>
+  ),
+  measure: (
+    <>
+      <path d="M2.2 11.3l9.1-9.1 2.5 2.5-9.1 9.1z" />
+      <path d="M5 8.5l1.3 1.3M7 6.5l1.3 1.3M9 4.5l1.3 1.3" />
+    </>
+  ),
+  stop: <rect x="4.5" y="4.5" width="7" height="7" rx="1" />,
+  explorer: (
+    <>
+      <path d="M1.5 4.5V13h13V5.5H8L6.5 4H2z" />
+      <path d="M1.5 7h13" />
+    </>
+  ),
+  target: (
+    <>
+      <circle cx="8" cy="8" r="6" />
+      <circle cx="8" cy="8" r="3" />
+      <circle cx="8" cy="8" r="0.6" fill="currentColor" />
+    </>
+  ),
+};
+
+/** Square toolbar button: centered icon, tooltip, optional count badge. */
+function IconBtn({
+  icon,
+  title,
+  onClick,
+  disabled,
+  badge,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  onClick: () => void;
+  disabled?: boolean;
+  badge?: number;
+}) {
+  return (
+    <button className="btn fm-ib" title={title} aria-label={title} disabled={disabled} onClick={onClick}>
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+        {icon}
+      </svg>
+      {badge != null && badge > 0 && <span className="fm-badge">{badge > 99 ? "99+" : badge}</span>}
+    </button>
+  );
+}
 
 interface Row extends DirChild {
+  /** Parent folder, shown for search results. */
+  location?: string;
   /** Folder size: measured now, else from the last scan, else unknown. */
   size: number | null;
   entry?: FolderEntry;
@@ -71,6 +138,10 @@ export function FileManager() {
   const [msg, setMsg] = useState<{ text: string; err?: boolean } | null>(null);
   const [moveTarget, setMoveTarget] = useState("");
   const elsewhere = useSelectionsElsewhere("files");
+  const [drives, setDrives] = useState<DriveInfo[]>([]);
+  const [query, setQuery] = useState("");
+  /** Active search (scan results under `path`); null = folder listing. */
+  const [found, setFound] = useState<{ q: string; rows: DirChild[] } | null>(null);
   const pendingSelect = useRef<string | null>(null);
 
   const bulk = useBulk<Row>(t, (r) => rowMenu(r), { id: "files" });
@@ -107,6 +178,7 @@ export function FileManager() {
   useEffect(() => {
     let live = true;
     getSetting("moveTarget").then((v) => live && setMoveTarget(v ?? ""));
+    getDrives().then((d) => live && setDrives(d)).catch(() => {});
     getLastReport().then(async (r) => {
       if (!live) return;
       setReport(r);
@@ -133,6 +205,7 @@ export function FileManager() {
   const load = useCallback(
     (p: string) => {
       setEntries(null);
+      setFound(null);
       setAddr(p);
       listDirQuick(p, true)
         .then((list) => {
@@ -165,12 +238,19 @@ export function FileManager() {
   );
 
   const rows: Row[] = useMemo(() => {
-    const list = (entries ?? []).map((c) => {
+    const src = found ? found.rows : entries ?? [];
+    const list = src.map((c) => {
       const entry = c.is_dir ? byPath.get(norm(c.path)) : undefined;
       const size = c.is_dir
         ? measured.get(norm(c.path)) ?? (entry ? entry.size_bytes : null)
         : c.size_bytes;
-      return { ...c, size, entry, link: !!(c.is_link || entry?.is_link) };
+      return {
+        ...c,
+        size,
+        entry,
+        link: !!(c.is_link || entry?.is_link),
+        location: found ? parentOf(c.path) : undefined,
+      };
     });
     // Folders first, then by name - like Explorer. Column sorting still works.
     return list.sort(
@@ -178,7 +258,53 @@ export function FileManager() {
         Number(b.is_dir) - Number(a.is_dir) ||
         a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
     );
-  }, [entries, byPath, measured]);
+  }, [entries, found, byPath, measured]);
+
+  /**
+   * Searches the last scan (its folders and large files) below the current
+   * folder, plus the names in this folder - much faster than Explorer's
+   * search because nothing is read from disk.
+   */
+  const runSearch = () => {
+    const q = query.trim().toLowerCase();
+    if (!q || !path) {
+      setFound(null);
+      return;
+    }
+    const base = norm(path) + "\\";
+    const under = (p: string) => norm(p).startsWith(base);
+    const hits = new Map<string, DirChild>();
+    for (const f of report?.folders ?? []) {
+      if (f.is_container || !f.name.toLowerCase().includes(q) || !under(f.path)) continue;
+      hits.set(norm(f.path), {
+        name: f.name,
+        path: f.path,
+        is_dir: true,
+        size_bytes: f.size_bytes,
+        file_count: f.file_count,
+        folder_count: f.folder_count,
+        modified_at: f.modified_at,
+        is_link: f.is_link,
+      });
+    }
+    for (const f of report?.files ?? []) {
+      if (!f.name.toLowerCase().includes(q) || !under(f.path)) continue;
+      hits.set(norm(f.path), {
+        name: f.name,
+        path: f.path,
+        is_dir: false,
+        size_bytes: f.size_bytes,
+        file_count: 1,
+        folder_count: 0,
+        modified_at: f.modified_at,
+      });
+    }
+    for (const c of entries ?? []) {
+      if (c.name.toLowerCase().includes(q)) hits.set(norm(c.path), c);
+    }
+    setFound({ q: query.trim(), rows: [...hits.values()] });
+    bulk.onSelectionChange(new Set());
+  };
 
   /**
    * Measures the selected folders; with none selected, every folder here
@@ -326,6 +452,9 @@ export function FileManager() {
       sortValue: (r) => r.size ?? -1,
     },
     { id: "kind", title: t("table.type"), width: 110, value: kindText },
+    ...(found
+      ? [{ id: "location", title: t("files.location"), width: 260, value: (r: Row) => r.location ?? "" } as ColDef<Row>]
+      : []),
     {
       id: "modified",
       title: t("table.modified"),
@@ -369,64 +498,101 @@ export function FileManager() {
   const selectedDirs = rows.filter((r) => r.is_dir && bulk.selection.has(r.path)).length;
   const knownBytes = rows.reduce((s, r) => s + (r.size ?? 0), 0);
 
+  const curDrive = path ? path.slice(0, 2).toUpperCase() + "\\" : "";
+  const driveList = drives.map((d) => d.mount.toUpperCase());
+  if (curDrive && !driveList.includes(curDrive)) driveList.unshift(curDrive);
+
   const toolbar = (
     <div className="fm-bar">
-      <button className="btn" disabled={hist.i <= 0} onClick={back} title={t("files.back")}>
-        ←
-      </button>
-      <button className="btn" disabled={hist.i >= hist.list.length - 1} onClick={fwd} title={t("files.forward")}>
-        →
-      </button>
-      <button className="btn" disabled={!canUp} onClick={() => go(up)} title={t("files.up")}>
-        ↑
-      </button>
-      <button className="btn" disabled={!path} onClick={() => path && load(path)} title={t("files.refresh")}>
-        ⟳
-      </button>
-      <input
-        className="input mono fm-addr"
-        value={addr}
-        spellCheck={false}
-        title={t("files.editPath")}
-        onChange={(e) => setAddr(e.target.value)}
-        onFocus={(e) => e.currentTarget.select()}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && addr.trim()) void openAt(addr.trim().replace(/^"|"$/g, ""));
-          if (e.key === "Escape") {
-            setAddr(path ?? "");
-            e.currentTarget.blur();
-          }
-        }}
-        onBlur={() => setAddr(path ?? "")}
-      />
-      <button className="btn" disabled={!path || !isTauri} onClick={() => setNewName("")}>
-        + {t("files.newFolder")}
-      </button>
+      <IconBtn icon={I.back} title={t("files.back")} disabled={hist.i <= 0} onClick={back} />
+      <IconBtn icon={I.fwd} title={t("files.forward")} disabled={hist.i >= hist.list.length - 1} onClick={fwd} />
+      <IconBtn icon={I.up} title={t("files.up")} disabled={!canUp} onClick={() => go(up)} />
+      <IconBtn icon={I.refresh} title={t("files.refresh")} disabled={!path} onClick={() => path && load(path)} />
+      <div className="fm-addr-group">
+        <Select className="fm-drive" value={curDrive} title={t("files.drive")} onChange={(d) => go(d)}>
+          {driveList.map((d) => (
+            <option key={d} value={d}>
+              {d.slice(0, 2)}
+            </option>
+          ))}
+        </Select>
+        <input
+          className="input mono fm-addr"
+          value={addr}
+          spellCheck={false}
+          title={t("files.editPath")}
+          onChange={(e) => setAddr(e.target.value)}
+          onFocus={(e) => e.currentTarget.select()}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && addr.trim()) void openAt(addr.trim().replace(/^"|"$/g, ""));
+            if (e.key === "Escape") {
+              setAddr(path ?? "");
+              e.currentTarget.blur();
+            }
+          }}
+          onBlur={() => setAddr(path ?? "")}
+        />
+      </div>
+      <IconBtn icon={I.newFolder} title={t("files.newFolder")} disabled={!path || !isTauri} onClick={() => setNewName("")} />
       {progress ? (
-        <button className="btn" onClick={() => (stopMeasure.current = true)} title={t("files.stop")}>
-          {t("files.measuring", { done: progress.done, total: progress.total })} ✕
-        </button>
+        <IconBtn
+          icon={I.stop}
+          title={t("files.measuring", { done: progress.done, total: progress.total }) + " - " + t("files.stop")}
+          onClick={() => (stopMeasure.current = true)}
+          badge={progress.total - progress.done}
+        />
       ) : (
-        <button
-          className="btn"
+        <IconBtn
+          icon={I.measure}
+          title={
+            selectedDirs
+              ? t("files.measureSel", { n: selectedDirs }) + " - " + t("files.measureSelHint")
+              : t("files.measure") + " - " + t("files.measureHint")
+          }
           disabled={!path || !isTauri}
           onClick={() => void measure()}
-          title={selectedDirs ? t("files.measureSelHint") : t("files.measureHint")}
-        >
-          {selectedDirs ? t("files.measureSel", { n: selectedDirs }) : t("files.measure")}
-        </button>
+          badge={selectedDirs}
+        />
       )}
-      <button className="btn" disabled={!path || !isTauri} onClick={() => path && void openPath(path)}>
-        {t("files.explorer")}
-      </button>
-      <button
-        className="btn primary"
+      <IconBtn icon={I.explorer} title={t("files.explorer")} disabled={!path || !isTauri} onClick={() => path && void openPath(path)} />
+      <IconBtn
+        icon={I.target}
+        title={t("files.useAsTarget") + " - " + t("files.useAsTargetHint")}
         disabled={!path || norm(path) === norm(moveTarget)}
         onClick={() => path && void setAsTarget(path)}
-        title={t("files.useAsTargetHint")}
-      >
-        {t("files.useAsTarget")}
-      </button>
+      />
+      <div className="fm-search">
+        <input
+          className="input"
+          value={query}
+          placeholder={t("common.search")}
+          title={t("files.searchHint")}
+          spellCheck={false}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            if (!e.target.value) setFound(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") runSearch();
+            if (e.key === "Escape") {
+              setQuery("");
+              setFound(null);
+            }
+          }}
+        />
+        {(query || found) && (
+          <button
+            className="fm-search-x"
+            title={t("common.clear")}
+            onClick={() => {
+              setQuery("");
+              setFound(null);
+            }}
+          >
+            ✕
+          </button>
+        )}
+      </div>
     </div>
   );
 
@@ -524,6 +690,8 @@ export function FileManager() {
         footer={
           <>
             <span>
+              {found && <b>{t("files.searchResults", { q: found.q })} · </b>}
+              {progress && `${t("files.measuring", { done: progress.done, total: progress.total })} · `}
               {t("files.items", { folders: folderCount, files: rows.length - folderCount })}
               {knownBytes > 0 && ` · ${fmtBytes(knownBytes)}`}
               {bulk.selection.size > 0 && ` · ${t("unknown.bulkTitle", { n: bulk.selection.size })}`}
@@ -541,7 +709,15 @@ export function FileManager() {
         onSelectionChange={bulk.onSelectionChange}
         onRowDblClick={(r) => (r.is_dir ? go(r.path) : void revealInExplorer(r.path))}
         rowClassName={(r) => (r.link ? "is-link" : r.private ? "is-private" : undefined)}
-        emptyText={entries === null ? t("common.loading") : path ? t("files.emptyFolder") : t("files.noScan")}
+        emptyText={
+          found
+            ? t("files.noResults")
+            : entries === null
+              ? t("common.loading")
+              : path
+                ? t("files.emptyFolder")
+                : t("files.noScan")
+        }
       />
     </div>
   );

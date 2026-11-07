@@ -38,6 +38,7 @@ import { AuthorLinks, CoffeeButton } from "../components/AuthorLinks";
 import { PublishersCard } from "../components/PublishersEditor";
 import { MovedFolders } from "../components/MovedFolders";
 import { RelinkPanel } from "../components/RelinkPanel";
+import { Select } from "../components/Select";
 
 const ACCENT_COLORS: Record<Accent, string> = {
   blue: "#4d7cff",
@@ -86,18 +87,18 @@ export function Settings() {
             <div className="panel-body">
               <div className="row">
                 <span className="lbl">{t("settings.theme")}</span>
-                <select
+                <Select
                   className="input"
                   value={settings.theme}
-                  onChange={(e) => {
-                    if (isThemeMode(e.target.value))
-                      update("theme", e.target.value as ThemeMode);
+                  onChange={(v) => {
+                    if (isThemeMode(v))
+                      update("theme", v as ThemeMode);
                   }}
                 >
                   <option value="system">{t("settings.theme.system")}</option>
                   <option value="dark">{t("settings.theme.dark")}</option>
                   <option value="light">{t("settings.theme.light")}</option>
-                </select>
+                </Select>
               </div>
               <div className="row">
                 <span className="lbl">{t("settings.accent")}</span>
@@ -123,26 +124,26 @@ export function Settings() {
               </div>
               <div className="row">
                 <span className="lbl">{t("settings.density")}</span>
-                <select
+                <Select
                   className="input"
                   value={settings.density}
-                  onChange={(e) => {
-                    if (isDensity(e.target.value))
-                      update("density", e.target.value as Density);
+                  onChange={(v) => {
+                    if (isDensity(v))
+                      update("density", v as Density);
                   }}
                 >
                   <option value="compact">{t("settings.density.compact")}</option>
                   <option value="comfortable">
                     {t("settings.density.comfortable")}
                   </option>
-                </select>
+                </Select>
               </div>
               <div className="row">
                 <span className="lbl">{t("settings.language")}</span>
-                <select
+                <Select
                   className="input"
                   value={settings.language}
-                  onChange={(e) => update("language", e.target.value)}
+                  onChange={(v) => update("language", v)}
                 >
                   {LANGS.map((l) => (
                     <option key={l.id} value={l.id}>
@@ -158,7 +159,7 @@ export function Settings() {
                       ))}
                     </optgroup>
                   )}
-                </select>
+                </Select>
               </div>
               {isTauri && (
                 // Hint on its own line, buttons share the full block width -
@@ -200,14 +201,14 @@ export function Settings() {
               )}
               <div className="row">
                 <span className="lbl">{t("settings.timeFormat")}</span>
-                <select
+                <Select
                   className="input"
                   value={settings.timeFormat}
-                  onChange={(e) => update("timeFormat", e.target.value)}
+                  onChange={(v) => update("timeFormat", v)}
                 >
                   <option value="24">24h · 19:44</option>
                   <option value="12">12h · 7:44 PM</option>
-                </select>
+                </Select>
               </div>
             </div>
           </div>

@@ -9,6 +9,7 @@ import {
 import { LANGS, useI18n } from "../lib/i18n";
 import { useSettings } from "../lib/settings";
 import { GITHUB_URL } from "./Sidebar";
+import { Select } from "./Select";
 
 /** First-run screen: short intro, author credit, language pick. */
 export function Splash({ onDone }: { onDone: () => void }) {
@@ -34,11 +35,11 @@ export function Splash({ onDone }: { onDone: () => void }) {
         <div className="modal-sec" style={{ marginTop: 14 }}>
           {t("splash.chooseLang")}
         </div>
-        <select
+        <Select
           className="input"
           style={{ width: "100%" }}
           value={settings.language}
-          onChange={(e) => update("language", e.target.value)}
+          onChange={(v) => update("language", v)}
         >
           {LANGS.map((l) => (
             <option key={l.id} value={l.id}>
@@ -54,7 +55,7 @@ export function Splash({ onDone }: { onDone: () => void }) {
               ))}
             </optgroup>
           )}
-        </select>
+        </Select>
 
         <div className="muted" style={{ marginTop: 10, fontSize: 11 }}>
           {t("splash.contrib")}

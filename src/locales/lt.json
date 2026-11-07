@@ -749,5 +749,10 @@
   "files.measureSel": "Išmatuoti pažymėtus ({n})",
   "files.measureSelHint": "Išmatuoti tik pažymėtus aplankus",
   "files.measuring": "Matuojama {done}/{total}",
-  "files.stop": "Sustabdyti matavimą"
+  "files.stop": "Sustabdyti matavimą",
+  "files.drive": "Diskas",
+  "files.location": "Vieta",
+  "files.searchHint": "Ieškoti pavadinimų skenavimo rezultatuose šiame aplanke - paspauskite Enter",
+  "files.searchResults": "Paieška: „{q}“",
+  "files.noResults": "Šio aplanko skenavimo rezultatuose nieko nerasta."
 }

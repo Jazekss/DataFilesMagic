@@ -749,5 +749,10 @@
   "files.measureSel": "Izmārēt atzeimātuos ({n})",
   "files.measureSelHint": "Izmārēt tik atzeimātuos mapes",
   "files.measuring": "Mārej {done}/{total}",
-  "files.stop": "Apturēt mārīšonu"
+  "files.stop": "Apturēt mārīšonu",
+  "files.drive": "Disks",
+  "files.location": "Vīta",
+  "files.searchHint": "Meklēt nūsaukumus skenēšonys rezultatūs itymā mapē - spīd Enter",
+  "files.searchResults": "Meklēšona: \"{q}\"",
+  "files.noResults": "Skenēšonys rezultatūs itymā mapē nikuo natyka atrosts."
 }

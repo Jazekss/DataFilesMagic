@@ -749,5 +749,10 @@
   "files.measureSel": "Mät markerade ({n})",
   "files.measureSelHint": "Mät bara de markerade mapparna",
   "files.measuring": "Mäter {done}/{total}",
-  "files.stop": "Sluta mäta"
+  "files.stop": "Sluta mäta",
+  "files.drive": "Enhet",
+  "files.location": "Plats",
+  "files.searchHint": "Sök namn i skanningsresultaten under den här mappen - tryck Enter",
+  "files.searchResults": "Sökning: ”{q}”",
+  "files.noResults": "Inget hittades i skanningsresultaten under den här mappen."
 }

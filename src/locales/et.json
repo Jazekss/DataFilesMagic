@@ -749,5 +749,10 @@
   "files.measureSel": "Mõõda valitud ({n})",
   "files.measureSelHint": "Mõõda ainult valitud kaustad",
   "files.measuring": "Mõõdan {done}/{total}",
-  "files.stop": "Peata mõõtmine"
+  "files.stop": "Peata mõõtmine",
+  "files.drive": "Ketas",
+  "files.location": "Asukoht",
+  "files.searchHint": "Otsi nimesid selle kausta skannimistulemustest - vajutage Enter",
+  "files.searchResults": "Otsing: „{q}“",
+  "files.noResults": "Selle kausta skannimistulemustest ei leitud midagi."
 }

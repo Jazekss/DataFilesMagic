@@ -749,5 +749,10 @@
   "files.measureSel": "Zmierz zaznaczone ({n})",
   "files.measureSelHint": "Zmierz tylko zaznaczone foldery",
   "files.measuring": "Mierzenie {done}/{total}",
-  "files.stop": "Zatrzymaj mierzenie"
+  "files.stop": "Zatrzymaj mierzenie",
+  "files.drive": "Dysk",
+  "files.location": "Lokalizacja",
+  "files.searchHint": "Szukaj nazw w wynikach skanowania w tym folderze - naciśnij Enter",
+  "files.searchResults": "Wyszukiwanie: „{q}”",
+  "files.noResults": "Nic nie znaleziono w wynikach skanowania w tym folderze."
 }

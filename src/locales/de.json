@@ -749,5 +749,10 @@
   "files.measureSel": "Ausgewählte messen ({n})",
   "files.measureSelHint": "Nur die ausgewählten Ordner messen",
   "files.measuring": "Messe {done}/{total}",
-  "files.stop": "Messen stoppen"
+  "files.stop": "Messen stoppen",
+  "files.drive": "Laufwerk",
+  "files.location": "Ort",
+  "files.searchHint": "Namen in den Scan-Ergebnissen unter diesem Ordner suchen - Enter drücken",
+  "files.searchResults": "Suche: „{q}“",
+  "files.noResults": "In den Scan-Ergebnissen unter diesem Ordner nichts gefunden."
 }

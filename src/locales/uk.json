@@ -749,5 +749,10 @@
   "files.measureSel": "Виміряти вибрані ({n})",
   "files.measureSelHint": "Виміряти лише вибрані папки",
   "files.measuring": "Вимірювання {done}/{total}",
-  "files.stop": "Зупинити вимірювання"
+  "files.stop": "Зупинити вимірювання",
+  "files.drive": "Диск",
+  "files.location": "Розташування",
+  "files.searchHint": "Пошук назв у результатах сканування в цій папці - натисніть Enter",
+  "files.searchResults": "Пошук: «{q}»",
+  "files.noResults": "У результатах сканування в цій папці нічого не знайдено."
 }
