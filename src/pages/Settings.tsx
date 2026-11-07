@@ -416,7 +416,7 @@ export function Settings() {
             <div className="panel-body">
               <div className="row">
                 <span className="lbl">{t("app.name")}</span>
-                <span className="muted">v{platform?.app_version ?? "1.0.0-alpha"}</span>
+                <span className="muted">v{platform?.app_version ?? "1.0.0-alpha.2"}</span>
               </div>
               <div className="row">
                 <span className="hint">{t("settings.about.statement")}</span>

@@ -407,7 +407,13 @@ is_game: false, is_new: false, first_seen_at: None,
 
     /// Microsoft Store / Appx packages via read-only PowerShell query.
     pub fn list_store_apps() -> Vec<InstalledApp> {
-        let output = Command::new("powershell")
+        let mut ps = Command::new("powershell");
+        {
+            // No console window flash in the installed (GUI) build.
+            use std::os::windows::process::CommandExt;
+            ps.creation_flags(0x0800_0000);
+        }
+        let output = ps
             .args([
                 "-NoProfile",
                 "-NonInteractive",

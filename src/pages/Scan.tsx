@@ -1202,7 +1202,7 @@ export function Scan() {
               <div className="filter-row">
                 <input
                   className="input grow"
-                  placeholder="D:\\Games\\MyGame"
+                  placeholder="D:\Games\MyGame"
                   value={fPath}
                   onChange={(e) => setFPath(e.target.value)}
                 />

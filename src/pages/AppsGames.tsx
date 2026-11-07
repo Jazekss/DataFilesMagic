@@ -695,7 +695,7 @@ export function AppsGames() {
       <input
         className="input grow"
         style={{ maxWidth: 320 }}
-        placeholder="X:\\Apps"
+        placeholder="X:\Apps"
         value={portableInput}
         onChange={(e) => setPortableInput(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && addPortable(portableInput)}
@@ -875,7 +875,7 @@ export function AppsGames() {
               <div className="filter-row">
                 <input
                   className="input grow"
-                  placeholder="D:\\Games\\MyGame"
+                  placeholder="D:\Games\MyGame"
                   value={aPath}
                   onChange={(e) => setAPath(e.target.value)}
                   onBlur={() => void probeFolder(aPath)}

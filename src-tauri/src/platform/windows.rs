@@ -98,8 +98,27 @@ pub fn default_scan_targets() -> Vec<String> {
 /// console session user is queried via WMI; falls back to USERPROFILE,
 /// then to the first known profile.
 pub fn primary_profile() -> String {
+    // The console user does not change while the app runs; asking WMI on
+    // every page switch started a PowerShell process each time.
+    static CACHE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CACHE.get_or_init(primary_profile_uncached).clone()
+}
+
+/// Hides the console window of a helper process. A GUI app (the installed
+/// build) has no console of its own, so without this flag every PowerShell
+/// call flashes a window.
+fn hidden(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd
+}
+
+fn primary_profile_uncached() -> String {
     let profiles = user_profiles();
-    let from_wmi = Command::new("powershell")
+    let from_wmi = hidden(&mut Command::new("powershell"))
         .args([
             "-NoProfile",
             "-NonInteractive",
