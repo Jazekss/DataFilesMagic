@@ -26,7 +26,38 @@ use state::AppState;
 use tauri::{Emitter, Manager};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Separate WebView2 profile per privilege level (and for dev builds).
+///
+/// An administrator and a normal instance of the app must never share one
+/// WebView2 user-data folder: they would share one browser process across
+/// integrity levels, which WebView2 does not support - Windows then blocks
+/// keyboard input and popup painting (text fields ignore typing, dropdowns
+/// stay invisible). This happens e.g. right after "Run as administrator",
+/// or when the dev build runs next to the installed app. App settings live
+/// in the SQLite database, so nothing is lost by splitting the profile.
+fn isolate_webview_profile() {
+    #[cfg(windows)]
+    {
+        if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_some() {
+            return; // set explicitly (e.g. for debugging)
+        }
+        let Some(local) = std::env::var_os("LOCALAPPDATA") else { return };
+        let mut name = String::from("EBWebView");
+        if cfg!(debug_assertions) {
+            name.push_str("-dev");
+        }
+        if admin::is_elevated() {
+            name.push_str("-admin");
+        }
+        let dir = std::path::PathBuf::from(local)
+            .join("com.jazeks.datafilesmagic")
+            .join(name);
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dir);
+    }
+}
+
 pub fn run() {
+    isolate_webview_profile();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
