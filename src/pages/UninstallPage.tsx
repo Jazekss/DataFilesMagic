@@ -30,6 +30,10 @@ interface Row {
 }
 
 const norm = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
+/** Steam app id of a registry entry ("...\\Steam App 730") or a launcher game. */
+const steamId = (a: InstalledApp) =>
+  a.registry_key?.match(/\\steam app (\d+)$/i)?.[1] ??
+  a.uninstall_command?.match(/steam:\/\/uninstall\/(\d+)/i)?.[1];
 /** "7-Zip 26.03 (x64)" -> "7-zip" for matching owner names. */
 const baseName = (n: string) =>
   n
@@ -87,9 +91,10 @@ export function UninstallPage() {
           (g) =>
             !(apps ?? []).some(
               (a) =>
-                a.install_location &&
-                g.install_location &&
-                norm(a.install_location) === norm(g.install_location),
+                (steamId(g) !== undefined && steamId(a) === steamId(g)) ||
+                (a.install_location &&
+                  g.install_location &&
+                  norm(a.install_location) === norm(g.install_location)),
             ),
         )
         .map((g) => ({ app: g, kind: "game" as Kind })),

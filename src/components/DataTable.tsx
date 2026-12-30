@@ -505,6 +505,18 @@ export function DataTable<T>({
   const topPad = startIdx * rowH;
   const botPad = Math.max(0, (rowCount - endIdx) * rowH);
   const slice = viewRows.slice(startIdx, endIdx);
+  // React keys must be unique: with a repeated key it leaves a stale row
+  // behind on every scroll step and the list "never ends". The n-th repeat
+  // is counted over all rows, so a row keeps its key while scrolling.
+  const domKeys = useMemo(() => {
+    const seen = new Map<string, number>();
+    return viewRows.map((r) => {
+      const k = rowKey(r);
+      const n = seen.get(k) ?? 0;
+      seen.set(k, n + 1);
+      return n === 0 ? k : `${k}#dup${n}`;
+    });
+  }, [viewRows, rowKey]);
   const padTd = (h: number) => (
     <tr aria-hidden="true">
       <td
@@ -659,9 +671,9 @@ export function DataTable<T>({
               </tr>
             )}
             {topPad > 0 && padTd(topPad)}
-            {slice.map((row) => (
+            {slice.map((row, at) => (
               <tr
-                key={rowKey(row)}
+                key={domKeys[startIdx + at]}
                 className={
                   [rowClassName?.(row), selection?.has(rowKey(row)) ? "is-selected" : ""]
                     .filter(Boolean)

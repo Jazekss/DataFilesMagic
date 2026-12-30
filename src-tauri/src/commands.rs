@@ -773,7 +773,11 @@ pub fn list_store_apps(state: State<AppState>) -> Vec<InstalledApp> {
 /// used for ownership matching and the Games tab.
 #[tauri::command(async)]
 pub fn list_launcher_games(state: State<AppState>) -> Vec<InstalledApp> {
-    annotate_apps(&state.db, crate::registry_apps::list_launcher_games())
+    let mut games = crate::registry_apps::list_launcher_games();
+    // Steam's shared runtime package is not a game and cannot be
+    // uninstalled on its own (the scanner still uses it for ownership).
+    games.retain(|g| g.uninstall_command.as_deref() != Some("steam://uninstall/228980"));
+    annotate_apps(&state.db, games)
 }
 
 /// Opens a folder in the OS file manager. Read-only operation.

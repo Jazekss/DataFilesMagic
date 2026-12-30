@@ -234,7 +234,16 @@ mod imp {
                     && std::path::Path::new(s.trim()).is_dir()
                     && !is_installer_cache_dir(s)
             })
-            .and_then(|d| refine_location(&name, d))
+            .and_then(|d| {
+                // Steam writes the exact folder, whatever its name is
+                // ("Counter-Strike 2" lives in "Counter-Strike Global
+                // Offensive") - no name check needed.
+                if sub_name.starts_with("Steam App ") {
+                    Some(d.trim().to_string())
+                } else {
+                    refine_location(&name, d)
+                }
+            })
             .or_else(|| {
                 let d = derive_location(sub)?;
                 // A dir holding the app's own uninstaller is its install
@@ -513,8 +522,25 @@ is_game: false, is_new: false, first_seen_at: None,
                 }
             }
         }
+        steam_games_in(&libs)
+    }
+
+    /// Games of the given Steam libraries, each app id once.
+    /// `libraryfolders.vdf` lists the main Steam folder too, so the same
+    /// library usually arrives here twice.
+    pub(super) fn steam_games_in(libs: &[std::path::PathBuf]) -> Vec<InstalledApp> {
         let mut out = Vec::new();
+        let mut seen_libs = std::collections::HashSet::new();
+        let mut seen_ids = std::collections::HashSet::new();
         for lib in libs {
+            let key = lib
+                .to_string_lossy()
+                .replace('/', "\\")
+                .trim_end_matches('\\')
+                .to_lowercase();
+            if !seen_libs.insert(key) {
+                continue;
+            }
             let steamapps = lib.join("steamapps");
             let rd = match std::fs::read_dir(&steamapps) {
                 Ok(r) => r,
@@ -547,6 +573,9 @@ is_game: false, is_new: false, first_seen_at: None,
                     .trim_end_matches(".acf")
                     .to_string();
                 if let (Some(name), Some(dir)) = (name, installdir) {
+                    if !seen_ids.insert(appid.clone()) {
+                        continue;
+                    }
                     out.push(InstalledApp {
                         name,
                         publisher: Some("Steam".to_string()),
@@ -668,3 +697,25 @@ pub fn list_registry_orphans() -> Vec<InstalledApp> {
     Vec::new()
 }
 
+#[cfg(all(test, windows))]
+mod tests {
+    #[test]
+    fn steam_library_listed_twice_gives_each_game_once() {
+        let d = tempfile::tempdir().unwrap();
+        let apps = d.path().join("steamapps");
+        std::fs::create_dir_all(&apps).unwrap();
+        for (id, name, dir) in [
+            ("730", "Counter-Strike 2", "Counter-Strike Global Offensive"),
+            ("228980", "Steamworks Common Redistributables", "Steamworks Shared"),
+        ] {
+            std::fs::write(
+                apps.join(format!("appmanifest_{id}.acf")),
+                format!("\"AppState\"\n{{\n\t\"name\"\t\t\"{name}\"\n\t\"installdir\"\t\t\"{dir}\"\n}}\n"),
+            )
+            .unwrap();
+        }
+        let same = std::path::PathBuf::from(format!("{}\\", d.path().display()).to_uppercase());
+        let got = super::imp::steam_games_in(&[d.path().to_path_buf(), same]);
+        assert_eq!(got.len(), 2, "{:?}", got.iter().map(|g| &g.name).collect::<Vec<_>>());
+    }
+}
