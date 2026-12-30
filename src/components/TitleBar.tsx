@@ -1,9 +1,23 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { isAdmin, isTauri, openExternal, restartAsAdmin } from "../lib/api";
-import { checkForUpdate, type UpdateInfo } from "../lib/community";
+import { isAdmin, isTauri, restartAsAdmin } from "../lib/api";
+import { UpdateButton } from "./UpdateButton";
 import { useI18n } from "../lib/i18n";
 import logo from "../assets/logo.png";
+
+function Shield({ filled }: { filled?: boolean }) {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden>
+      <path
+        d="M8 1.2 2.5 3.3v4.2c0 3.3 2.3 6.1 5.5 7.3 3.2-1.2 5.5-4 5.5-7.3V3.3z"
+        fill={filled ? "currentColor" : "none"}
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
 
 export function TitleBar() {
   const { t } = useI18n();
@@ -11,11 +25,6 @@ export function TitleBar() {
   const [admin, setAdmin] = useState<boolean | null>(null);
   useEffect(() => {
     isAdmin().then(setAdmin).catch(() => setAdmin(false));
-  }, []);
-  // A newer release on GitHub: a button before the admin shield.
-  const [update, setUpdate] = useState<UpdateInfo | null>(null);
-  useEffect(() => {
-    checkForUpdate().then(setUpdate).catch(() => {});
   }, []);
   // window.alert is not shown in the app window - use an inline note.
   const [adminMsg, setAdminMsg] = useState("");
@@ -37,58 +46,31 @@ export function TitleBar() {
     };
   }, []);
 
-  const onDrag = useCallback((e: React.MouseEvent) => {
-    if (!isTauri) return;
-    if (e.buttons === 1 && e.detail === 1) {
-      getCurrentWindow()
-        .startDragging()
-        .catch(() => {});
-    } else if (e.detail === 2) {
-      getCurrentWindow()
-        .toggleMaximize()
-        .catch(() => {});
-    }
-  }, []);
-
   const win = () => getCurrentWindow();
 
   return (
-    <div className="titlebar">
-      <div className="tb-drag" data-tauri-drag-region onMouseDown={onDrag} />
+    // "deep": Tauri drags the window (double click = maximize) by everything
+    // in the bar except buttons.
+    <div className="titlebar" data-tauri-drag-region="deep">
       <div className="tb-brand">
         <img src={logo} alt="" data-testid="app-logo-titlebar" />
         <span className="tb-title">{t("app.name")}</span>
         <span className="tb-tag">{t("app.tagline")}</span>
       </div>
       <div className="tb-spacer" />
-      {update && (
-        <button
-          className="tb-update"
-          title={t("update.hint", { version: update.version })}
-          onClick={() => void openExternal(update.url)}
-        >
-          ⬆ {t("update.available", { version: update.version })}
+      <UpdateButton />
+      {isTauri && admin !== null && (admin ? (
+        // Only a badge (nothing to click), so the window drags by it too.
+        <span className="tb-admin is-admin" title={t("admin.active")}>
+          <Shield filled />
+          <span>{t("admin.badge")}</span>
+        </span>
+      ) : (
+        <button className="tb-admin" title={t("admin.restartHint")} onClick={() => void elevate()}>
+          <Shield />
+          <span>{t("admin.restart")}</span>
         </button>
-      )}
-      {isTauri && admin !== null && (
-        <button
-          className={"tb-admin" + (admin ? " is-admin" : "")}
-          title={admin ? t("admin.active") : t("admin.restartHint")}
-          disabled={admin}
-          onClick={() => void elevate()}
-        >
-          <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden>
-            <path
-              d="M8 1.2 2.5 3.3v4.2c0 3.3 2.3 6.1 5.5 7.3 3.2-1.2 5.5-4 5.5-7.3V3.3z"
-              fill={admin ? "currentColor" : "none"}
-              stroke="currentColor"
-              strokeWidth="1.3"
-              strokeLinejoin="round"
-            />
-          </svg>
-          <span>{admin ? t("admin.badge") : t("admin.restart")}</span>
-        </button>
-      )}
+      ))}
       {adminMsg && <span className="tb-admin-msg">{adminMsg}</span>}
       <div className="tb-buttons">
         <button

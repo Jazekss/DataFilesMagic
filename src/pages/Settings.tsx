@@ -14,6 +14,7 @@ import {
   type CustomLang,
 } from "../lib/api";
 import { LANGS, useI18n } from "../lib/i18n";
+import { checkUpdate } from "../lib/updater";
 import { useSettings } from "../lib/settings";
 import {
   ACCENTS,
@@ -52,6 +53,13 @@ export function Settings() {
   const { t } = useI18n();
   const [logInfo, setLogInfo] = useState<DevLogInfo | null>(null);
   const { settings, update } = useSettings();
+  const [updMsg, setUpdMsg] = useState("");
+  const checkNow = () => {
+    setUpdMsg(t("common.loading"));
+    checkUpdate(true)
+      .then((u) => setUpdMsg(u ? t("update.available", { version: u.version }) : t("update.none")))
+      .catch((e) => setUpdMsg(t("update.failed", { error: e instanceof Error ? e.message : String(e) })));
+  };
   const [platform, setPlatform] = useState<PlatformInfo | null>(null);
   const [customLangs, setCustomLangs] = useState<CustomLang[]>([]);
   const [moveTarget, setMoveTarget] = useState("");
@@ -417,7 +425,21 @@ export function Settings() {
             <div className="panel-body">
               <div className="row">
                 <span className="lbl">{t("app.name")}</span>
-                <span className="muted">v{platform?.app_version ?? "1.0.0-alpha.5"}</span>
+                <span className="muted">v{platform?.app_version ?? "1.0.0-alpha.6"}</span>
+              </div>
+              <div className="row">
+                <span className="lbl">{t("update.auto")}</span>
+                <input
+                  type="checkbox"
+                  checked={settings.autoUpdateCheck}
+                  onChange={(e) => update("autoUpdateCheck", e.target.checked)}
+                />
+              </div>
+              <div className="row">
+                <button className="btn" disabled={!isTauri} onClick={checkNow}>
+                  {t("update.check")}
+                </button>
+                <span className="muted">{updMsg}</span>
               </div>
               <div className="row">
                 <span className="hint">{t("settings.about.statement")}</span>

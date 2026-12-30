@@ -1,12 +1,10 @@
 import {
   communityRulesInfo,
-  getPlatformInfo,
   getSetting,
   isTauri,
   saveCommunityLanguage,
   setCommunityPublishers,
   setCommunityRules,
-  setSetting,
 } from "./api";
 
 /** GitHub repository of the project (also used for "Suggest" links). */
@@ -20,8 +18,8 @@ const RAW = "https://raw.githubusercontent.com/Jazekss/DataFilesMagic/main";
 export const PUBLISHERS_URL = `${RAW}/rules/publishers.txt`;
 /** Language packs: index + one `<id>.json` per language. */
 export const LANGS_URL = `${RAW}/langs`;
-/** Latest published release (exe download page). */
-const RELEASE_API = "https://api.github.com/repos/Jazekss/DataFilesMagic/releases/latest";
+/** Published releases, pre-releases included (`releases/latest` hides those). */
+const RELEASE_API = "https://api.github.com/repos/Jazekss/DataFilesMagic/releases?per_page=30";
 export const COFFEE_URL = "https://buymeacoffee.com/jazeknom";
 export const PROFILE_URL = "https://github.com/Jazekss";
 export const WEBSITE_URL = "https://jkdizains.lv";
@@ -86,7 +84,12 @@ export async function syncCommunity(): Promise<SyncResult> {
 
 export interface UpdateInfo {
   version: string;
+  /** Release page. */
   url: string;
+  /** Installer download address, its "sha256:..." digest and size. */
+  asset: string;
+  digest: string;
+  size: number;
 }
 
 /**
@@ -125,37 +128,37 @@ export function isNewer(latest: string, current: string): boolean {
   return false;
 }
 
-/**
- * Checks GitHub Releases at most once a day (cached in settings). Returns
- * the newer release, or null when up to date / offline / repo private.
- */
-export async function checkForUpdate(): Promise<UpdateInfo | null> {
-  if (!isTauri) return null;
-  const current = (await getPlatformInfo()).app_version;
-  const now = Math.floor(Date.now() / 1000);
-  let cached: { at: number; version: string; url: string } | null = null;
-  try {
-    cached = JSON.parse((await getSetting("update.latest")) || "null");
-  } catch {
-    cached = null;
+interface GhRelease {
+  tag_name?: string;
+  html_url?: string;
+  draft?: boolean;
+  assets?: { name: string; browser_download_url: string; digest?: string | null; size?: number }[];
+}
+
+/** The highest version that has a Windows installer - never just the next one. */
+export function pickLatest(list: GhRelease[]): UpdateInfo | null {
+  let best: UpdateInfo | null = null;
+  for (const r of list) {
+    const a = r.assets?.find((x) => /setup.*\.exe$/i.test(x.name));
+    if (r.draft || !r.tag_name || !a) continue;
+    const version = r.tag_name.replace(/^v/i, "");
+    if (best && !isNewer(version, best.version)) continue;
+    best = {
+      version,
+      url: r.html_url ?? `${REPO_URL}/releases`,
+      asset: a.browser_download_url,
+      digest: a.digest ?? "",
+      size: a.size ?? 0,
+    };
   }
-  if (!cached || now - cached.at > DAY) {
-    try {
-      const r = await fetch(RELEASE_API, { cache: "no-store", headers: { Accept: "application/vnd.github+json" } });
-      if (r.ok) {
-        const j = (await r.json()) as { tag_name?: string; html_url?: string };
-        cached = { at: now, version: j.tag_name ?? "", url: j.html_url ?? `${REPO_URL}/releases/latest` };
-      } else {
-        cached = { at: now, version: "", url: "" };
-      }
-      await setSetting("update.latest", JSON.stringify(cached));
-    } catch {
-      return null;
-    }
-  }
-  return cached.version && isNewer(cached.version, current)
-    ? { version: cached.version.replace(/^v/i, ""), url: cached.url }
-    : null;
+  return best;
+}
+
+/** Newest published release; throws when GitHub cannot be reached. */
+export async function fetchLatestRelease(): Promise<UpdateInfo | null> {
+  const r = await fetch(RELEASE_API, { cache: "no-store", headers: { Accept: "application/vnd.github+json" } });
+  if (!r.ok) throw new Error(`GitHub ${r.status}`);
+  return pickLatest((await r.json()) as GhRelease[]);
 }
 
 /** Last folder names of a path: [name, parent]. Never the full path. */

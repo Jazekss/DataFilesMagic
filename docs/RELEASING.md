@@ -1,8 +1,11 @@
 # Releasing a new version
 
-The app checks `https://api.github.com/repos/Jazekss/DataFilesMagic/releases/latest`
-once a day. When the release tag is newer than the running version, an
-"Update x.y.z" button appears in the title bar and opens the release page.
+The app reads the repository's GitHub releases 15 s after the start and every
+12 hours and offers the highest version (pre-releases included). It downloads
+the `...setup.exe` asset in the background, checks it against GitHub's
+SHA-256 digest and runs it with `/S /UPDATE /DFMSTART` (`src-tauri/src/selfupdate.rs`,
+`src/lib/updater.ts`, `src-tauri/windows/hooks.nsh`).
+Versions up to 1.0.0-alpha.5 only read `releases/latest` and open the page.
 This only works while the repository is **public**.
 
 ## Version numbers
@@ -33,8 +36,8 @@ pre-release tags such as `-alpha`.
 3. On GitHub: **Releases → Draft a new release**, tag `v1.0.0-alpha.2`,
    title `Data&Files Magic 1.0.0-alpha.2`, write what changed, attach the
    `.exe`. Do not tick **Set as a pre-release** while every build is an
-   alpha: `releases/latest` skips pre-releases, so nobody would get the
-   update button.
+   alpha: `releases/latest` skips pre-releases, so versions up to
+   1.0.0-alpha.5 would not get the update button.
 
 ## Data the app downloads (no release needed)
 

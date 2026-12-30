@@ -338,7 +338,10 @@ pub async fn empty_green_folders(
     state: State<'_, AppState>,
     paths: Vec<String>,
 ) -> Result<crate::uninstall::CleanupReport, String> {
-    let rep = tauri::async_runtime::spawn_blocking(move || crate::uninstall::empty_green_dirs(&paths))
+    let rep = tauri::async_runtime::spawn_blocking(move || {
+        let _busy = crate::selfupdate::busy();
+        crate::uninstall::empty_green_dirs(&paths)
+    })
         .await
         .map_err(|e| e.to_string())?;
     // Keep the stored report in step: emptied folders show what is left
@@ -1202,6 +1205,7 @@ pub async fn uninstall_app(
     silent: Option<bool>,
 ) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _busy = crate::selfupdate::busy();
         let raw = uninstall_command.trim().to_string();
         if raw.is_empty() {
             return Err("no uninstall command".to_string());
@@ -1283,6 +1287,7 @@ pub async fn move_folder_link(
     let target = move_target(&state)?;
     let db = state.db.clone();
     let res = tauri::async_runtime::spawn_blocking(move || {
+        let _busy = crate::selfupdate::busy();
         let src = PathBuf::from(path.trim_end_matches(['\\', '/']));
         let (profiles, primary) = profiles_and_primary();
         let dest = crate::mover::mirror_dest(&src, &target, &profiles, &primary);
@@ -1376,6 +1381,7 @@ pub async fn restore_moved_item(
     let orig = original.clone();
     let target_for_manifest = target.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _busy = crate::selfupdate::busy();
         crate::mover::restore(Path::new(&orig), Path::new(&target))
     })
     .await
@@ -1813,6 +1819,7 @@ pub async fn cleanup_leftovers(
 ) -> Result<crate::uninstall::CleanupReport, String> {
     let backup = state.data_dir.join("registry-backups");
     let rep = tauri::async_runtime::spawn_blocking(move || {
+        let _busy = crate::selfupdate::busy();
         crate::uninstall::apply(
             &app,
             &delete,
@@ -1908,6 +1915,7 @@ pub async fn relink_items(
 ) -> Result<Vec<RelinkResult>, String> {
     let db = state.db.clone();
     let res = tauri::async_runtime::spawn_blocking(move || {
+        let _busy = crate::selfupdate::busy();
         items
             .into_iter()
             .map(|it| {

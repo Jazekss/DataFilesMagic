@@ -536,13 +536,14 @@ dependencies = [
 
 [[package]]
 name = "datafiles-magic"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "chrono",
  "parking_lot",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "sysinfo",
  "tauri",
  "tauri-build",

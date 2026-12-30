@@ -22,6 +22,8 @@ export interface Settings {
   showIcons: boolean;
   /** Web searches open in a small window inside the app (else the browser). */
   webSearchInApp: boolean;
+  /** Look for a new version after the start and every 12 h. */
+  autoUpdateCheck: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -38,6 +40,7 @@ export const DEFAULT_SETTINGS: Settings = {
   onlineLookup: true,
   showIcons: true,
   webSearchInApp: true,
+  autoUpdateCheck: true,
 };
 
 interface SettingsCtx {
@@ -62,6 +65,7 @@ const KEYS: (keyof Settings)[] = [
   "onlineLookup",
   "showIcons",
   "webSearchInApp",
+  "autoUpdateCheck",
 ];
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
@@ -80,7 +84,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           k === "useMockData" ||
           k === "onlineLookup" ||
           k === "showIcons" ||
-          k === "webSearchInApp"
+          k === "webSearchInApp" ||
+          k === "autoUpdateCheck"
         ) {
           (loaded as Record<string, unknown>)[k] = v === "1" || v === "true";
         } else {

@@ -17,6 +17,7 @@ pub mod platform;
 mod registry_apps;
 mod related;
 mod relink;
+pub mod selfupdate;
 pub mod scanner;
 mod state;
 mod uninstall;
@@ -35,7 +36,7 @@ use tauri::{Emitter, Manager};
 /// stay invisible). This happens e.g. right after "Run as administrator",
 /// or when the dev build runs next to the installed app. App settings live
 /// in the SQLite database, so nothing is lost by splitting the profile.
-fn isolate_webview_profile() {
+fn isolate_webview_profile(identifier: &str) {
     #[cfg(windows)]
     {
         if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_some() {
@@ -50,15 +51,17 @@ fn isolate_webview_profile() {
             name.push_str("-admin");
         }
         let dir = std::path::PathBuf::from(local)
-            .join("com.jazeks.datafilesmagic")
+            .join(identifier)
             .join(name);
         std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dir);
     }
 }
 
 pub fn run() {
-    isolate_webview_profile();
+    let context = tauri::generate_context!();
+    isolate_webview_profile(&context.config().identifier);
     tauri::Builder::default()
+        .manage(selfupdate::UpdateState::default())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let app_data = app
@@ -191,12 +194,24 @@ pub fn run() {
             commands::set_dev_log,
             commands::open_log_folder,
             commands::folder_sizes,
+            selfupdate::update_download,
+            selfupdate::update_install,
+            selfupdate::update_on_close,
             admin::is_admin,
             admin::restart_as_admin,
             admin::open_registry_key,
             admin::open_web_search,
             commands::online_identify,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(context)
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            // Handled here, not on the window: the window can be closed
+            // before a handler registered in setup() would exist.
+            if let tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } = event {
+                if label == "main" {
+                    selfupdate::finish_and_exit(app.clone());
+                }
+            }
+        });
 }

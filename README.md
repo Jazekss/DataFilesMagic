@@ -22,12 +22,27 @@ the programs that use them. Built with Tauri 2, Rust, React and TypeScript.
    Run anyway**.
 3. Follow the installer. Data&Files Magic appears in the Start menu.
 
-The app tells you in its title bar when a new version is out. This is an
+The app tells you in its title bar when a new version is out (from
+1.0.0-alpha.6 it downloads the update in the background and only asks for a
+restart). This is an
 **alpha** version: it is safe (nothing is deleted or moved without your
 confirmation), but features still change.
 
 > **Nothing is deleted or moved without your confirmation.**
 > Protected system locations (RED) can never be touched.
+
+## What's new in 1.0.0-alpha.6
+
+- **Updates in place:** a new version downloads in the background, then
+  *Restart now* or *After closing* - no uninstalling, no installer wizard.
+  Every download is checked against its SHA-256.
+- Fixed: Steam games (e.g. Counter-Strike 2) repeated endlessly in the
+  Uninstall list.
+- Steamworks Common Redistributables is no longer listed as a game.
+- The app closes completely when its window is closed.
+- The window can be dragged by the whole title bar.
+
+Coming from an older version: install this one by hand once.
 
 ## What it does
 

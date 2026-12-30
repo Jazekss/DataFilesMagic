@@ -97,11 +97,6 @@ body {
   z-index: 50;
 }
 
-.titlebar .tb-drag {
-  position: absolute;
-  inset: 0;
-}
-
 .titlebar .tb-brand {
   display: flex;
   align-items: center;
@@ -273,11 +268,10 @@ body {
   background: transparent;
   color: var(--muted);
   font-size: 11px;
-  -webkit-app-region: no-drag;
   position: relative;
   z-index: 1;
 }
-.tb-admin:hover:not(:disabled) { background: var(--panel-hover); color: var(--text); }
+.tb-admin:hover:not(.is-admin) { background: var(--panel-hover); color: var(--text); }
 .tb-admin svg { color: #e5484d; }
 .tb-admin.is-admin { color: var(--text); cursor: default; }
 .tb-admin.is-admin svg { color: #22a06b; }
@@ -1523,7 +1517,7 @@ a { color: var(--accent); }
 .tree-tog-sp { display: inline-block; width: 18px; }
 .sync-msg { min-height: 18px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sync-msg.is-err { color: var(--danger, #e5534b); }
-.tb-update { -webkit-app-region: no-drag; height: 22px; margin-right: 8px; padding: 0 10px; border-radius: 11px; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); font-size: 11.5px; cursor: pointer; }
+.tb-update { height: 22px; margin-right: 8px; padding: 0 10px; border-radius: 11px; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); font-size: 11.5px; cursor: pointer; }
 .tb-update:hover { background: color-mix(in srgb, var(--accent) 32%, transparent); }
 .tab-hits { color: var(--accent); font-weight: 700; }
 .tree-count { margin-left: 6px; font-size: 10px; opacity: .6; border: 1px solid rgba(127,127,127,.35); border-radius: 8px; padding: 0 5px; }
@@ -1920,3 +1914,17 @@ a { color: var(--accent); }
   padding: 2px 4px;
 }
 .fm-search-x:hover { color: var(--text); }
+
+/* update button + bubble (title bar) */
+.tb-update-wrap { position: relative; }
+.tb-update.is-pulsing { animation: upd-pulse 2.4s ease-in-out infinite; }
+@keyframes upd-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent); } }
+.upd-bubble { position: absolute; top: 30px; right: 8px; z-index: 1000; width: 330px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--accent); background: var(--panel, var(--bg)); color: var(--text); box-shadow: 0 10px 30px rgba(0,0,0,.35); font-size: 12px; animation: upd-in .2s ease-out; transform-origin: top right; }
+@keyframes upd-in { from { opacity: 0; transform: scale(.94); } }
+.upd-bubble p { margin: 6px 0 10px; white-space: normal; line-height: 1.4; }
+.upd-bubble .upd-err { color: var(--danger, #e5534b); }
+.upd-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.upd-progress { position: relative; height: 26px; border-radius: 6px; overflow: hidden; border: 1px solid var(--accent); }
+.upd-progress i { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--accent) 45%, transparent); transition: width .2s linear; }
+.upd-progress span { position: relative; display: block; text-align: center; line-height: 24px; }
+@media (prefers-reduced-motion: reduce) { .tb-update.is-pulsing, .upd-bubble { animation: none; } }

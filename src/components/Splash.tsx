@@ -22,7 +22,7 @@ export function Splash({ onDone }: { onDone: () => void }) {
   }, []);
 
   return (
-    <div className="splash-backdrop">
+    <div className="splash-backdrop" data-tauri-drag-region>
       <div className="splash">
         <div className="splash-title">Data&amp;Files Magic</div>
         <div className="muted" style={{ marginTop: 4 }}>
